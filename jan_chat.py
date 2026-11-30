@@ -134,6 +134,7 @@ async def build_agent() -> agents.Agent:
             main.dataset_stats,
             main.count_terms,
             main.find_quotes,
+            main.activity_timeline,
             main.linguistic_markers,
             main.numeric_column_stats,
             main.crosstab,
@@ -144,7 +145,16 @@ async def build_agent() -> agents.Agent:
 
 def _on_event(event) -> None:
     if isinstance(event, agents.EntryAdded) and isinstance(event.entry, agents.ToolCallEntry):
-        print(f"  -> {event.entry}", flush=True)
+        print(f"\n  -> {event.entry.name}({', '.join(f'{k}={v!r}' for k, v in (event.entry.arguments or {}).items())})", flush=True)
+    elif isinstance(event, agents.EntryCompleted) and isinstance(event.entry, agents.ToolResultEntry):
+        result = event.entry
+        if result.structured_content:
+            shown = json.dumps(result.structured_content, ensure_ascii=False)
+        else:
+            shown = " ".join(getattr(block, "text", "") for block in result.content)
+        shown = " ".join(str(shown).split())[:250]
+        prefix = "ERROR " if result.is_error else ""
+        print(f"  <- {prefix}{shown}", flush=True)
 
 
 async def chat() -> None:

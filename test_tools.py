@@ -26,6 +26,31 @@ Ben,"Sorry. I am tired.",0.6,2
 Ana,"Fine.",0.5,3
 """
 
+IG_HTML = """<html><body>
+<div>Jane Doe</div><div>hey, are you ok? you went quiet</div><div>Sent: 25 Jun 2023, 14:32</div>
+<div>Jane Doe</div><div>hello?</div><div>Sent: 25 Jun 2023, 18:10</div>
+<div>John Smith</div><div>sorry, been swamped. I'm fine</div><div>Sent: 26 Jun 2023, 09:02</div>
+</body></html>"""
+
+DCE_TXT = """[31-Dec-25 11:59 PM] Jane: merry christmas eve!
+[01-Jan-26 12:01 AM] John: happy new year
+[01-Jan-26 12:03 AM] Jane: you stayed up too
+"""
+
+DCE_AUTHOR_LINE = """[31-Dec-25 11:59 PM] Jane
+merry christmas eve!
+[01-Jan-26 12:01 AM] John
+happy new year
+[01-Jan-26 12:03 AM] Jane
+you stayed up too
+"""
+
+CSV_TS = """author,message,timestamp
+Ana,hey there,2026-01-05 08:00
+Ben,morning,2026-01-05 08:05
+Ana,did you sleep,2026-01-05 08:06
+"""
+
 
 async def run() -> None:
     txt = await main.load_conversation_file(
@@ -69,6 +94,41 @@ async def run() -> None:
     cross = await main.crosstab(dataset_id=csv_load["dataset_id"], column_a="speaker", column_b="day")
     assert cross["table"]["Ana"]["1"] == 1 and cross["table"]["Ben"]["2"] == 1, cross
     assert cross["total_pairs"] == 5
+
+    ig = await main.load_conversation_file(
+        file_id="f4", title="messages.html", content_b64=base64.b64encode(IG_HTML.encode()).decode(), mime_type="text/html"
+    )
+    assert ig["message_count"] == 3, ig
+    assert ig["speakers"] == ["Jane Doe", "John Smith"], ig
+    assert ig["time_range"]["first"] == "2023-06-25 14:32" and ig["time_range"]["last"] == "2023-06-26 09:02", ig
+
+    dce = await main.load_conversation_file(
+        file_id="f5", title="channel.txt", content_b64=base64.b64encode(DCE_TXT.encode()).decode()
+    )
+    assert dce["message_count"] == 3 and dce["speakers"] == ["Jane", "John"], dce
+    assert dce["time_range"]["first"] == "2025-12-31 23:59", dce
+
+    dce2 = await main.load_conversation_file(
+        file_id="f6", title="channel2.txt", content_b64=base64.b64encode(DCE_AUTHOR_LINE.encode()).decode()
+    )
+    assert dce2["message_count"] == 3 and dce2["speakers"] == ["Jane", "John"], dce2
+
+    csv_ts = await main.load_conversation_file(
+        file_id="f7", title="log_ts.csv", content_b64=base64.b64encode(CSV_TS.encode()).decode()
+    )
+    assert csv_ts["parsed_as_conversation"] is True and csv_ts["time_range"]["first"] == "2026-01-05 08:00", csv_ts
+
+    timeline = await main.activity_timeline(dataset_id=txt["dataset_id"], bucket="hour")
+    assert timeline["counts"]["09:00"] == 5, timeline
+    assert timeline["largest_gaps"][0]["silence"] == "14 min", timeline
+    by_day = await main.activity_timeline(dataset_id=txt["dataset_id"], bucket="day")
+    assert by_day["counts"] == {"2026-01-05": 5}, by_day
+
+    try:
+        await main.activity_timeline(dataset_id=html["dataset_id"])
+        raise AssertionError("expected ToolError")
+    except main.agents.ToolError:
+        pass
 
     try:
         await main.dataset_stats(dataset_id="nope")

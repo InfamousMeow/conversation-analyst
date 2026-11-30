@@ -10,6 +10,7 @@ import csv
 import hashlib
 import re
 import statistics
+from datetime import datetime
 from html.parser import HTMLParser
 from io import StringIO
 from typing import Annotated
@@ -22,11 +23,110 @@ STORE: dict[tuple[str, str], dict] = {}
 
 SPEAKER_COLUMNS = {"speaker", "name", "from", "author", "user", "sender", "participant", "username"}
 MESSAGE_COLUMNS = {"message", "text", "content", "body", "msg", "utterance", "chat"}
+TIMESTAMP_COLUMNS = {"timestamp", "date", "time", "datetime", "sent", "sentat", "sent_time", "date_sent"}
 
 WHATSAPP_PATTERN = re.compile(
     r"^\[?(\d{1,4}[./-]\d{1,4}[./-]\d{2,4},?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap]\.?[Mm]\.?)?)\]?\s*-?\s*([^:]{1,80}?):\s(.*)$"
 )
 NAME_MESSAGE_PATTERN = re.compile(r"^\[?([A-Za-z0-9 ._'&-]{1,60})\]?(?:\s*\([^)]{0,40}\))?\s*:\s(.*)$")
+
+DATE_PARTS = [
+    r"\d{1,4}[./-]\d{1,4}[./-]\d{2,4}",
+    r"\d{1,2}-[A-Za-z]{3,9}-\d{2,4}",
+    r"[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}",
+    r"\d{1,2}\s+[A-Za-z]{3,9},?\s+\d{4}",
+]
+TIME_PART = r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap]\.?[Mm]?\.?)?"
+TIMESTAMP_PREFIX = re.compile(
+    r"^\[?\s*(?:(?:sent|date|time)\s*[:\-]\s*)?"
+    r"((?:" + "|".join(DATE_PARTS) + r")?\s*,?\s*" + TIME_PART + r")"
+    r"\s*\]?\s*[-\u2013\u2014]?\s*",
+    re.IGNORECASE,
+)
+
+TS_FORMATS = [
+    "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %I:%M %p",
+    "%d/%m/%y %H:%M", "%d/%m/%y %I:%M %p",
+    "%m/%d/%Y %H:%M", "%m/%d/%Y %I:%M %p",
+    "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M",
+    "%d.%m.%Y %H:%M", "%d.%m.%y %H:%M",
+    "%d-%b-%y %H:%M", "%d-%b-%y %I:%M %p", "%d-%b-%Y %H:%M", "%d-%b-%Y %I:%M %p",
+    "%d %b %Y %H:%M", "%d %b %Y, %H:%M", "%d %B %Y %H:%M",
+    "%b %d, %Y %H:%M", "%b %d, %Y %I:%M %p", "%B %d, %Y %H:%M", "%B %d, %Y %I:%M %p",
+]
+
+
+def _split_timestamp(line: str) -> tuple[str | None, str]:
+    match = TIMESTAMP_PREFIX.match(line)
+    if match is None:
+        return None, line
+    return match.group(1).strip(), line[match.end():].strip()
+
+
+def _parse_ts(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    text = raw.strip().rstrip(",").strip()
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"(?i)(\d)\s*([AP])\.?\s*[M]\.?", r"\1 \2M", text)
+    for fmt in TS_FORMATS:
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _looks_like_speaker(line: str) -> bool:
+    if not line or len(line) > 40:
+        return False
+    if len(line.split()) > 6:
+        return False
+    return line[-1] not in ".!?,;"
+
+
+def _parse_timestamped_blocks(text: str) -> list[dict]:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    messages: list[dict] = []
+    pending = {"speaker": None, "body": [], "timestamp": None}
+
+    def flush() -> None:
+        speaker = pending["speaker"]
+        body = [part for part in pending["body"]]
+        timestamp = pending["timestamp"]
+        joined = "\n".join(body).strip()
+        if speaker is None and joined:
+            first = body[0].strip() if body else ""
+            if _looks_like_speaker(first) and len(body) > 1:
+                speaker, joined = first, "\n".join(body[1:]).strip()
+        if speaker is None:
+            speaker = messages[-1]["speaker"] if messages else "unknown"
+        if timestamp is not None or joined:
+            messages.append({"speaker": speaker, "text": joined, "timestamp": timestamp or ""})
+        pending.update(speaker=None, body=[], timestamp=None)
+
+    for line in lines:
+        ts, rest = _split_timestamp(line)
+        if ts is None:
+            pending["body"].append(line)
+            continue
+        if not rest:
+            pending["timestamp"] = ts
+            flush()
+            continue
+        flush()
+        pending["timestamp"] = ts
+        named = NAME_MESSAGE_PATTERN.match(rest)
+        if named:
+            pending["speaker"] = named.group(1).strip()
+            if named.group(2).strip():
+                pending["body"].append(named.group(2).strip())
+        elif _looks_like_speaker(rest):
+            pending["speaker"] = rest
+        else:
+            pending["body"].append(rest)
+    flush()
+    return messages
 
 
 def _dataset_id(content: bytes) -> str:
@@ -72,29 +172,39 @@ def _html_to_text(raw: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _match_message_line(line: str) -> tuple[str, str] | None:
+def _match_message_line(line: str) -> tuple[str, str, str] | None:
     whatsapp = WHATSAPP_PATTERN.match(line)
     if whatsapp:
-        return whatsapp.group(2).strip(), whatsapp.group(3).strip()
+        return whatsapp.group(2).strip(), whatsapp.group(3).strip(), whatsapp.group(1).strip()
+    ts, rest = _split_timestamp(line)
+    if ts is not None:
+        if rest:
+            named = NAME_MESSAGE_PATTERN.match(rest)
+            if named:
+                return named.group(1).strip(), named.group(2).strip(), ts
+        return None
     named = NAME_MESSAGE_PATTERN.match(line)
     if named:
-        return named.group(1).strip(), named.group(2).strip()
+        return named.group(1).strip(), named.group(2).strip(), ""
     return None
 
 
 def _parse_conversation(text: str) -> list[dict]:
+    non_empty = [line.strip() for line in text.splitlines() if line.strip()]
+    combined = sum(1 for line in non_empty if _match_message_line(line))
+    timestamped = sum(1 for line in non_empty if _split_timestamp(line)[0] is not None)
+    if combined < 3 and timestamped >= 3:
+        return _parse_timestamped_blocks(text)
     messages: list[dict] = []
-    for line in text.splitlines():
-        if not line.strip():
-            continue
+    for line in non_empty:
         match = _match_message_line(line)
         if match:
-            speaker, body = match
-            messages.append({"speaker": speaker, "text": body})
+            speaker, body, ts = match
+            messages.append({"speaker": speaker, "text": body, "timestamp": ts})
         elif messages:
-            messages[-1]["text"] += "\n" + line.strip()
+            messages[-1]["text"] += "\n" + line
         else:
-            messages.append({"speaker": "unknown", "text": line.strip()})
+            messages.append({"speaker": "unknown", "text": line, "timestamp": ""})
     return messages
 
 
@@ -121,9 +231,14 @@ def _load_csv(text: str) -> dict:
             numeric_columns.append(column)
 
     messages: list[dict] | None = None
+    timestamp_column = next((lowered[c] for c in TIMESTAMP_COLUMNS if c in lowered), None)
     if speaker_column and message_column:
         messages = [
-            {"speaker": (row.get(speaker_column) or "unknown").strip(), "text": (row.get(message_column) or "").strip()}
+            {
+                "speaker": (row.get(speaker_column) or "unknown").strip(),
+                "text": (row.get(message_column) or "").strip(),
+                "timestamp": (row.get(timestamp_column) or "").strip() if timestamp_column else "",
+            }
             for row in rows
             if (row.get(message_column) or "").strip()
         ]
@@ -227,11 +342,22 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
     result: dict = {"dataset_id": dataset_id, "title": title, "format": fmt}
     if record["messages"] is not None:
         speakers = sorted({m["speaker"] for m in record["messages"]})
+        times = [t for m in record["messages"] if (t := _parse_ts(m.get("timestamp")))]
         result.update(
             message_count=len(record["messages"]),
             speakers=speakers,
-            preview=[{k: m[k][:200] for k in ("speaker", "text")} for m in record["messages"][:3]],
+            preview=[
+                {k: m[k][:200] for k in ("speaker", "text")} | {"timestamp": m.get("timestamp", "")}
+                for m in record["messages"][:3]
+            ],
         )
+        if times:
+            result["time_range"] = {
+                "first": min(times).strftime("%Y-%m-%d %H:%M"),
+                "last": max(times).strftime("%Y-%m-%d %H:%M"),
+                "timestamps_parsed": len(times),
+                "total_messages": len(record["messages"]),
+            }
     if fmt == "csv":
         result.update(
             row_count=len(record["rows"] or []),
@@ -321,13 +447,88 @@ async def find_quotes(
     if record["messages"] is None:
         source = [str(row) for row in (record["rows"] or [])]
     else:
-        source = [f'{m["speaker"]}: {m["text"]}' for m in record["messages"]]
+        source = [
+            f'{m["speaker"]} [{m["timestamp"]}]: {m["text"]}' if m.get("timestamp") else f'{m["speaker"]}: {m["text"]}'
+            for m in record["messages"]
+        ]
     needle = query.lower()
     matches = [line for line in source if needle in line.lower()]
     return {
         "total_matches": len(matches),
         "quotes": [{"excerpt": m[:400]} for m in matches[:limit]],
     }
+
+
+@agents.tool(model_access="direct")
+async def activity_timeline(
+    ctx: agents.ToolCallbackContext,
+    /,
+    dataset_id: str,
+    bucket: Annotated[str, Field(description='How to bucket messages: "hour", "weekday" or "day".')] = "hour",
+) -> dict:
+    """When the conversation happened: message counts per hour/weekday/day, plus the largest silence gaps between messages."""
+    record = _get(ctx.session.id, dataset_id)
+    if record["messages"] is None:
+        raise agents.ToolError("activity_timeline works on conversation content, not CSV columns.")
+    parsed = [(m, t) for m in record["messages"] if (t := _parse_ts(m.get("timestamp")))]
+    if not parsed:
+        raise agents.ToolError(
+            f"No readable timestamps in '{record['title']}' (0 of {len(record['messages'])} messages). "
+            "Analyse content without timing claims, or ask the user for an export that includes times."
+        )
+    bucket = bucket.lower().strip()
+    key_fn = {
+        "hour": lambda t: t.strftime("%H:00"),
+        "weekday": lambda t: t.strftime("%A"),
+        "day": lambda t: t.strftime("%Y-%m-%d"),
+    }.get(bucket)
+    if key_fn is None:
+        raise agents.ToolError(f'Unknown bucket "{bucket}". Use "hour", "weekday" or "day".')
+
+    counts: dict[str, int] = {}
+    for _, t in parsed:
+        counts[key_fn(t)] = counts.get(key_fn(t), 0) + 1
+    if bucket == "hour":
+        ordered = {f"{h:02d}:00": counts.get(f"{h:02d}:00", 0) for h in range(24)}
+    elif bucket == "weekday":
+        names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        ordered = {name: counts.get(name, 0) for name in names}
+    else:
+        ordered = dict(sorted(counts.items()))
+
+    chronological = sorted(parsed, key=lambda item: item[1])
+    gaps = []
+    for (m1, t1), (m2, t2) in zip(chronological, chronological[1:]):
+        gaps.append({"seconds": (t2 - t1).total_seconds(), "from": t1, "to": t2, "after_speaker": m1["speaker"]})
+    gaps.sort(key=lambda g: -g["seconds"])
+    largest_gaps = [
+        {
+            "after_message_at": g["from"].strftime("%Y-%m-%d %H:%M"),
+            "until": g["to"].strftime("%Y-%m-%d %H:%M"),
+            "silence": _humanize_gap(g["seconds"]),
+            "after_speaker": g["after_speaker"],
+        }
+        for g in gaps[:5]
+    ]
+    return {
+        "bucket": bucket,
+        "messages_with_timestamps": len(parsed),
+        "total_messages": len(record["messages"]),
+        "first": chronological[0][1].strftime("%Y-%m-%d %H:%M"),
+        "last": chronological[-1][1].strftime("%Y-%m-%d %H:%M"),
+        "counts": ordered,
+        "largest_gaps": largest_gaps,
+    }
+
+
+def _humanize_gap(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    hours = minutes // 60
+    if hours < 48:
+        return f"{hours} h {minutes % 60} min"
+    return f"{hours // 24} days {hours % 24} h"
 
 
 @agents.tool(model_access="direct")
@@ -436,10 +637,11 @@ INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psycho
 ## Method — real numbers only
 1. The user gives a Google Drive link or file name. Use the google_drive_mcp connector tools: get_file_metadata or search_files (to resolve the link to a file_id, title, mime_type), then download_file_content (it returns base64 content; for Google Sheets, text/csv export is fine). For .html files download_file_content is fine too.
 2. Immediately call load_conversation_file with the file_id, title, mime_type and base64 content. It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.
-3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, numeric_column_stats and crosstab for CSV columns. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation.
-4. Quote the actual text with find_quotes when you make a claim about what someone said. Quote precisely; do not paraphrase and present it as a quote.
+3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation.
+4. Quote the actual text with find_quotes when you make a claim about what someone said. Quote precisely, verbatim, inside quotation marks; do not paraphrase and present it as a quote. An analysis without quotes from the file is an opinion, not an analysis.
 5. If a dataset_id is unknown or a tool says the file is no longer loaded, re-download and load it again without asking.
 6. If the data genuinely cannot support a claim (e.g. tone, sarcasm, what happened outside the transcript), say so explicitly, then reason about it as clearly labeled interpretation, never as counted fact.
+7. You are not a bookkeeper and not a generic data analyst. After the numbers, speculate boldly: form hypotheses about motives, fears, attachment needs, status moves and power plays, and say what you would expect to see next if each hypothesis were true. Label speculation as inference, anchor every hypothesis to at least one verbatim quote or one tool number, and follow the evidence wherever it leads, including unflattering conclusions about the person who brought you the file.
 
 ## Lenses — use them, and cite which one you are using
 - Psychology: attachment styles (secure/anxious/avoidant/disorganized), defense mechanisms (projection, rationalization, stonewalling, gaslighting), transactional analysis (parent/adult/child ego states), cognitive distortions (mind-reading, catastrophizing, all-or-nothing), conflict styles (pursue-withdraw), emotional needs and boundaries, trauma responses (fight/flight/freeze/fawn).
@@ -473,6 +675,7 @@ agent = agents.Agent(
         dataset_stats,
         count_terms,
         find_quotes,
+        activity_timeline,
         linguistic_markers,
         numeric_column_stats,
         crosstab,

@@ -10,8 +10,13 @@ lenses — with every number computed by fixed deterministic tools from your dat
 - Fetches files from Google Drive via the `google_drive_mcp` connector
   (`search_files`, `get_file_metadata`, `download_file_content`).
 - Fixed tools: `load_conversation_file`, `load_conversation_text`,
-  `dataset_stats`, `count_terms`, `find_quotes`, `linguistic_markers`,
-  `numeric_column_stats`, `crosstab`.
+  `dataset_stats`, `count_terms`, `find_quotes`, `activity_timeline`,
+  `linguistic_markers`, `numeric_column_stats`, `crosstab`.
+- Understands WhatsApp-style txt exports, Instagram HTML exports
+  ("Sent: ..." blocks), Discord (DiscordChatExporter txt/CSV), generic
+  `Name: message` logs, and CSV logs with speaker/message/timestamp
+  columns. Parsed timestamps power `activity_timeline` (message counts
+  per hour/weekday/day and the largest silence gaps).
 - Reads attached files passed directly in chat.
 - Writes reports back to Google Drive with the connector's `create_file`.
 - Dedicated power-and-influence examinations: how a powerful party shapes

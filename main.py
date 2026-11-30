@@ -412,7 +412,6 @@ async def dataset_stats(ctx: agents.ToolCallbackContext, /, dataset_id: str) -> 
     return {"format": record["format"], "row_count": len(rows), "columns": record["columns"], "column_summaries": summaries}
 
 
-@agents.tool(model_access="direct")
 def _date_filter(messages: list[dict], from_date: str | None, to_date: str | None, title: str) -> list[dict]:
     if from_date is None and to_date is None:
         return messages
@@ -437,6 +436,7 @@ def _date_filter(messages: list[dict], from_date: str | None, to_date: str | Non
     return filtered
 
 
+@agents.tool(model_access="direct")
 async def count_terms(
     ctx: agents.ToolCallbackContext,
     /,

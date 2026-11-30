@@ -25,16 +25,26 @@ from mistralai.vibe.harness.runtime.completion.providers.openai import OpenAICom
 import main
 
 
-def _default_model(base_url: str, api_key: str) -> str:
+def _list_models(base_url: str, api_key: str) -> list[str]:
     request = urllib.request.Request(f"{base_url}/models", headers={"Authorization": f"Bearer {api_key}"})
     with urllib.request.urlopen(request, timeout=10) as response:
         data = json.load(response).get("data", [])
-    if not data:
-        raise SystemExit(
-            "Jan answered /v1/models with no model. Open Jan, download/load a model "
-            "(Hub), make sure it is loaded, then restart this script."
-        )
-    return data[0]["id"]
+    return [entry["id"] for entry in data]
+
+
+def _choose_model(models: list[str]) -> str:
+    if len(models) == 1:
+        return models[0]
+    print("Several models are available in Jan. Which one should the analyst use?")
+    for number, model_id in enumerate(models, start=1):
+        print(f"  {number}. {model_id}")
+    while True:
+        choice = input(f"Type a number 1-{len(models)} (Enter = 1): ").strip()
+        if not choice:
+            return models[0]
+        if choice.isdigit() and 1 <= int(choice) <= len(models):
+            return models[int(choice) - 1]
+        print("That is not one of the numbers. Try again.")
 
 
 class JanCompletionConfig(CompletionConfigBase):
@@ -98,7 +108,7 @@ If the user pastes a conversation directly in the chat, call load_conversation_t
 async def build_agent() -> agents.Agent:
     base_url = os.environ.get("JAN_BASE_URL", "http://localhost:1337/v1")
     api_key = os.environ.get("JAN_API_KEY", "jan")
-    model = os.environ.get("JAN_MODEL") or _default_model(base_url, api_key)
+    model = os.environ.get("JAN_MODEL") or _choose_model(_list_models(base_url, api_key))
     context_window = int(os.environ.get("JAN_CONTEXT_WINDOW", "32768"))
     config = JanCompletionConfig(model=model, base_url=base_url, context_window=context_window)
     return agents.Agent(

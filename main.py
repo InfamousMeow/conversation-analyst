@@ -99,6 +99,14 @@ def _parse_timestamped_blocks(text: str) -> list[dict]:
             first = body[0].strip() if body else ""
             if _looks_like_speaker(first) and len(body) > 1:
                 speaker, joined = first, "\n".join(body[1:]).strip()
+            elif not messages and len(body) > 2:
+                for idx in range(len(body) - 2, -1, -1):
+                    if _looks_like_speaker(body[idx].strip()):
+                        preamble = "\n".join(body[:idx]).strip()
+                        if preamble:
+                            messages.append({"speaker": "unknown", "text": preamble, "timestamp": ""})
+                        speaker, joined = body[idx].strip(), "\n".join(body[idx + 1:]).strip()
+                        break
         if speaker is None:
             speaker = messages[-1]["speaker"] if messages else "unknown"
         if timestamp is not None or joined:
@@ -193,7 +201,7 @@ def _parse_conversation(text: str) -> list[dict]:
     non_empty = [line.strip() for line in text.splitlines() if line.strip()]
     combined = sum(1 for line in non_empty if _match_message_line(line))
     timestamped = sum(1 for line in non_empty if _split_timestamp(line)[0] is not None)
-    if combined < 3 and timestamped >= 3:
+    if timestamped >= 3 and timestamped >= combined:
         return _parse_timestamped_blocks(text)
     messages: list[dict] = []
     for line in non_empty:

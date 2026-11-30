@@ -51,6 +51,36 @@ Ben,morning,2026-01-05 08:05
 Ana,did you sleep,2026-01-05 08:06
 """
 
+NOTE_FILE = """Note for AI: Conversation is earliest message first. read it backwards, taking note of the timestamps.
+
+Amber
+Alrighty seeya
+Nov 29, 2026 1:38 am
+B
+Anyways i will try to construct a recollection of the past
+Nov 29, 2026 1:37 am
+Amber
+Mayhaps
+Nov 29, 2026 1:31 am
+B
+Reacted \U0001f9a6 to your message 
+Nov 29, 2026 1:24 am
+"""
+
+MIXED_FILE = """Macaulay Culkin Breaks His Silence: the star opens up about fame
+Directly: he said he never wanted this life
+Update: the interview aired last night
+Amber
+Alrighty seeya
+Nov 29, 2026 1:38 am
+B
+Anyways i will try to construct a recollection
+Nov 29, 2026 1:37 am
+Amber
+Mayhaps
+Nov 29, 2026 1:31 am
+"""
+
 
 async def run() -> None:
     txt = await main.load_conversation_file(
@@ -123,6 +153,16 @@ async def run() -> None:
     assert timeline["largest_gaps"][0]["silence"] == "14 min", timeline
     by_day = await main.activity_timeline(dataset_id=txt["dataset_id"], bucket="day")
     assert by_day["counts"] == {"2026-01-05": 5}, by_day
+
+    note = main._parse_conversation(NOTE_FILE)
+    assert [m["speaker"] for m in note] == ["unknown", "Amber", "B", "Amber", "B"], note
+    assert note[0]["text"].startswith("Note for AI:") and note[1]["text"] == "Alrighty seeya", note
+    assert note[1]["timestamp"] == "Nov 29, 2026 1:38 am", note
+    assert "Reacted" in note[-1]["text"], note
+
+    mixed = main._parse_conversation(MIXED_FILE)
+    assert len(mixed) == 4 and {m["speaker"] for m in mixed} == {"unknown", "Amber", "B"}, mixed
+    assert mixed[0]["text"].startswith("Macaulay"), mixed
 
     try:
         await main.activity_timeline(dataset_id=html["dataset_id"])

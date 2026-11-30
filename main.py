@@ -450,7 +450,7 @@ You remember the loaded file, its dataset_id, the speakers, and every number and
 
 
 agent = agents.Agent(
-    model="mistral-large-4",
+    model="mistral-medium-latest",
     name="conversation-analyst",
     instructions=INSTRUCTIONS,
     tools=[

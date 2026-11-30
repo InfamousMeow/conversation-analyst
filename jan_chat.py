@@ -81,9 +81,14 @@ def _list_models(base_url: str, api_key: str) -> list[str]:
     return [entry["id"] for entry in data]
 
 
+_model_picker = None
+
+
 def _choose_model(models: list[str]) -> str:
     if len(models) == 1:
         return models[0]
+    if _model_picker is not None:
+        return _model_picker(models)
     print(_paint("Several models are available in Jan. Which one should the analyst use?", THEME["accent"]))
     for number, model_id in enumerate(models, start=1):
         print(f"  {_paint(str(number), THEME['accent'])}. {model_id}")

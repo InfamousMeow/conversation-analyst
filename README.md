@@ -30,6 +30,17 @@ uv run python test_tools.py   # deterministic tool tests, no model needed
 uv run agents chat            # live chat; needs MISTRAL_API_KEY in .env
 ```
 
+## Local use with Jan (private, no Mistral account needed)
+
+Start Jan's local API server (Jan -> Settings -> Local API Server -> Start),
+then either:
+
+- double-click `start-gui.bat` — the windowed edition (chat history, message
+  box, send button, live status dot, save/load chat), or
+- run `start-agent.bat` — the colourful terminal edition.
+
+Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 16384.
+
 ## Deploy (Mistral-managed)
 
 Push this repository to GitHub, then from the project directory:

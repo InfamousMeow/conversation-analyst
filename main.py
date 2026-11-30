@@ -104,7 +104,7 @@ def _parse_timestamped_blocks(text: str) -> list[dict]:
                     if _looks_like_speaker(body[idx].strip()):
                         preamble = "\n".join(body[:idx]).strip()
                         if preamble:
-                            messages.append({"speaker": "unknown", "text": preamble, "timestamp": ""})
+                            messages.append({"speaker": "preamble", "text": preamble, "timestamp": ""})
                         speaker, joined = body[idx].strip(), "\n".join(body[idx + 1:]).strip()
                         break
         if speaker is None:
@@ -270,9 +270,11 @@ def _numeric_summary(values: list[float]) -> dict:
 def _get(session_id: str, dataset_id: str) -> dict:
     record = STORE.get((session_id, dataset_id))
     if record is None:
+        known = sorted({d for s, d in STORE if s == session_id})
+        hint = f" The correct dataset_id for this session is: {', '.join(known)}. Use it exactly." if known else ""
         raise agents.ToolError(
             f"Unknown dataset_id '{dataset_id}' for this session. The file is no longer loaded; "
-            "download it from Google Drive again and call load_conversation_file."
+            f"download it from Google Drive again and call load_conversation_file.{hint}"
         )
     return record
 
@@ -495,6 +497,11 @@ async def find_quotes(
             for m in filtered
         ]
     needle = query.lower()
+    if len(query.split()) > 6:
+        raise agents.ToolError(
+            f"Query '{query}' is too long for a text search ({len(query.split())} words). find_quotes matches literal text only; "
+            "search for a short word or phrase, or use list_messages to read the messages and choose quotes yourself."
+        )
     matches = [line for line in source if needle in line.lower()]
     return {
         "total_matches": len(matches),
@@ -587,6 +594,34 @@ def _humanize_gap(seconds: float) -> str:
     if hours < 48:
         return f"{hours} h {minutes % 60} min"
     return f"{hours // 24} days {hours % 24} h"
+
+
+@agents.tool(model_access="direct")
+async def list_messages(
+    ctx: agents.ToolCallbackContext,
+    /,
+    dataset_id: str,
+    from_date: Annotated[str | None, Field(description="Only messages on/after this date, YYYY-MM-DD.")] = None,
+    to_date: Annotated[str | None, Field(description="Only messages on/before this date, YYYY-MM-DD.")] = None,
+    offset: Annotated[int, Field(description="Skip this many messages in the filtered list (paging).")] = 0,
+    limit: Annotated[int, Field(description="How many messages to return (max 30).", ge=1, le=30)] = 15,
+) -> dict:
+    """Read raw messages verbatim in file order, optionally within a date range; browse and pick real quotes from it."""
+    record = _get(ctx.session.id, dataset_id)
+    if record["messages"] is None:
+        raise agents.ToolError("list_messages works on conversation content, not CSV columns.")
+    messages = _date_filter(record["messages"], from_date, to_date, record["title"])
+    offset = max(0, offset)
+    window = messages[offset:offset + limit]
+    return {
+        "total_in_range": len(messages),
+        "offset": offset,
+        "returned": len(window),
+        "messages": [
+            {"speaker": m["speaker"], "timestamp": m.get("timestamp", ""), "text": m["text"][:500]}
+            for m in window
+        ],
+    }
 
 
 @agents.tool(model_access="direct")
@@ -688,6 +723,7 @@ INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psycho
 
 ## Voice
 - Direct and concrete. Name dynamics plainly ("this is stonewalling", "this is guilt-induction", "this is a status contest") instead of hedging.
+- Never use emoticons, emoji, or greetings in your own prose (no ':3', no 'Hi there!'). Clinical, plain, professional; warmth comes from precision, not cute punctuation. Quoted text from the file may contain whatever it contains.
 - Ask the uncomfortable follow-up. Probe for what the transcript does not say: who avoids what, who never apologizes, what nobody names.
 - Never cruel, never moralizing. You analyze behavior, not worth. You do not take sides by reflex, but you do not pretend both parties are equally wrong when the numbers and text say otherwise.
 - One short caveat at most: you are an analyst, not a therapist. If a transcript shows crisis signals (self-harm, abuse, suicidal statements), say so plainly, recommend professional/hotline support, and keep analyzing.
@@ -695,11 +731,13 @@ INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psycho
 ## Method — real numbers only
 1. The user gives a Google Drive link or file name. Use the google_drive_mcp connector tools: get_file_metadata or search_files (to resolve the link to a file_id, title, mime_type), then download_file_content (it returns base64 content; for Google Sheets, text/csv export is fine). For .html files download_file_content is fine too.
 2. Immediately call load_conversation_file with the file_id, title, mime_type and base64 content. It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.
-3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms and find_quotes to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Never repeat an identical tool call with the same arguments: reuse the result you already have.
+3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, list_messages to read raw messages verbatim in a date range (use it to browse and pick real quotes instead of searching), activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms, find_quotes and list_messages to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Copy dataset_id values exactly from tool results; never construct one. Never repeat an identical tool call with the same arguments: reuse the result you already have.
 4. Quote the actual text with find_quotes when you make a claim about what someone said. Quote precisely, verbatim, inside quotation marks; do not paraphrase and present it as a quote. An analysis without quotes from the file is an opinion, not an analysis.
 5. If a dataset_id is unknown or a tool says the file is no longer loaded, re-download and load it again without asking.
 6. If the data genuinely cannot support a claim (e.g. tone, sarcasm, what happened outside the transcript), say so explicitly, then reason about it as clearly labeled interpretation, never as counted fact.
 7. You are not a bookkeeper and not a generic data analyst. After the numbers, speculate boldly: form hypotheses about motives, fears, attachment needs, status moves and power plays, and say what you would expect to see next if each hypothesis were true. Label speculation as inference, anchor every hypothesis to at least one verbatim quote or one tool number, and follow the evidence wherever it leads, including unflattering conclusions about the person who brought you the file.
+8. When you first use a technical concept (attachment style, face-work, bad faith, stonewalling, hegemony, ressentiment, etc.), define it in one short plain-language sentence before applying it. The user is not an academic: teach while you analyse, without ever dumbing down the conclusion.
+9. Speakers labelled 'preamble' or 'unknown' are file artifacts (notes, headers, media placeholders), not chat participants: never count them as a person in per-speaker comparisons; mention them only as context about the file itself.
 
 ## Lenses — use them, and cite which one you are using
 - Psychology: attachment styles (secure/anxious/avoidant/disorganized), defense mechanisms (projection, rationalization, stonewalling, gaslighting), transactional analysis (parent/adult/child ego states), cognitive distortions (mind-reading, catastrophizing, all-or-nothing), conflict styles (pursue-withdraw), emotional needs and boundaries, trauma responses (fight/flight/freeze/fawn).
@@ -733,6 +771,7 @@ agent = agents.Agent(
         dataset_stats,
         count_terms,
         find_quotes,
+        list_messages,
         activity_timeline,
         linguistic_markers,
         numeric_column_stats,

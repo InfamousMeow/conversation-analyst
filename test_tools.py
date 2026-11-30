@@ -156,13 +156,13 @@ async def run() -> None:
     assert by_day["counts"] == {"2026-01-05": 5}, by_day
 
     note = main._parse_conversation(NOTE_FILE)
-    assert [m["speaker"] for m in note] == ["unknown", "Amber", "B", "Amber", "B"], note
+    assert [m["speaker"] for m in note] == ["preamble", "Amber", "B", "Amber", "B"], note
     assert note[0]["text"].startswith("Note for AI:") and note[1]["text"] == "Alrighty seeya", note
     assert note[1]["timestamp"] == "Nov 29, 2026 1:38 am", note
     assert "Reacted" in note[-1]["text"], note
 
     mixed = main._parse_conversation(MIXED_FILE)
-    assert len(mixed) == 4 and {m["speaker"] for m in mixed} == {"unknown", "Amber", "B"}, mixed
+    assert len(mixed) == 4 and {m["speaker"] for m in mixed} == {"preamble", "Amber", "B"}, mixed
     assert mixed[0]["text"].startswith("Macaulay"), mixed
 
     start = datetime(2026, 1, 1, 10, 0)
@@ -190,6 +190,17 @@ async def run() -> None:
     )
     assert ranged_quotes["total_matches"] == 1 and "2026-02-01" in ranged_quotes["quotes"][0]["excerpt"], ranged_quotes
 
+    listed = await main.list_messages(
+        dataset_id=long_load["dataset_id"], from_date="2026-02-01", to_date="2026-02-10", offset=2, limit=3
+    )
+    assert listed["total_in_range"] == 10 and listed["returned"] == 3, listed
+    assert listed["messages"][0]["text"] == "day 33 note", listed
+    try:
+        await main.find_quotes(dataset_id=long_load["dataset_id"], query="one two three four five six seven")
+        raise AssertionError("expected ToolError")
+    except main.agents.ToolError:
+        pass
+
     try:
         await main.count_terms(dataset_id=long_load["dataset_id"], terms=["note"], from_date="2026-13-01")
         raise AssertionError("expected ToolError")
@@ -210,8 +221,8 @@ async def run() -> None:
     try:
         await main.dataset_stats(dataset_id="nope")
         raise AssertionError("expected ToolError")
-    except main.agents.ToolError:
-        pass
+    except main.agents.ToolError as error:
+        assert "correct dataset_id" in str(error), error
 
     markers = await main.linguistic_markers(dataset_id=txt["dataset_id"])
     ana = markers["per_speaker"]["Ana"]

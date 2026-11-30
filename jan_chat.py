@@ -19,6 +19,7 @@ import json
 import os
 import re
 import statistics
+import sys
 import time
 import urllib.request
 from typing import Literal
@@ -179,6 +180,7 @@ async def build_agent() -> agents.Agent:
             main.dataset_stats,
             main.count_terms,
             main.find_quotes,
+            main.list_messages,
             main.activity_timeline,
             main.linguistic_markers,
             main.numeric_column_stats,
@@ -186,6 +188,24 @@ async def build_agent() -> agents.Agent:
         ],
         completion=config,
     )
+
+
+SPIN_FRAMES = "|/-\\"
+_spin = {"width": 0}
+
+
+def _clear_spin() -> None:
+    if _spin["width"]:
+        sys.stdout.write("\r" + " " * _spin["width"] + "\r")
+        sys.stdout.flush()
+        _spin["width"] = 0
+
+
+def _draw_spin(frame: int, line: str) -> None:
+    _clear_spin()
+    sys.stdout.write(line)
+    sys.stdout.flush()
+    _spin["width"] = len(line)
 
 
 def _eta_text(turn_times: list[float]) -> str:
@@ -197,9 +217,11 @@ def _eta_text(turn_times: list[float]) -> str:
 
 def _on_event(event) -> None:
     if isinstance(event, agents.EntryAdded) and isinstance(event.entry, agents.ToolCallEntry):
+        _clear_spin()
         args = ", ".join(f"{k}={v!r}" for k, v in (event.entry.arguments or {}).items())
         print(f"\n  {_paint('->', THEME['accent'])} {_paint(event.entry.name, THEME['accent'])}({args})", flush=True)
     elif isinstance(event, agents.EntryCompleted) and isinstance(event.entry, agents.ToolResultEntry):
+        _clear_spin()
         result = event.entry
         if result.structured_content:
             shown = json.dumps(result.structured_content, ensure_ascii=False)
@@ -246,14 +268,17 @@ async def chat() -> None:
         heartbeat = float(os.environ.get("JAN_HEARTBEAT_SECONDS", "20"))
         started = time.monotonic()
         run_task = asyncio.create_task(session.run(message, on_event=_on_event))
-        next_beat = started + heartbeat
+        next_beat = started
+        frame = 0
         while not run_task.done():
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.25)
+            frame += 1
             if heartbeat > 0 and not run_task.done() and time.monotonic() >= next_beat:
                 elapsed = int(time.monotonic() - started)
-                eta = _eta_text(turn_times)
-                print(_paint(f"  \u00b7 still thinking, {elapsed}s elapsed{eta}", THEME["dim"]), flush=True)
-                next_beat += heartbeat
+                spin_line = f"  {SPIN_FRAMES[frame % len(SPIN_FRAMES)]} thinking, {elapsed}s elapsed{_eta_text(turn_times)}"
+                _draw_spin(frame, _paint(spin_line, THEME["dim"]))
+                next_beat += 1
+        _clear_spin()
         try:
             state = run_task.result()
         finally:

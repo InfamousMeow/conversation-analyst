@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from datetime import datetime, timedelta
 
 import main
 
@@ -163,6 +164,22 @@ async def run() -> None:
     mixed = main._parse_conversation(MIXED_FILE)
     assert len(mixed) == 4 and {m["speaker"] for m in mixed} == {"unknown", "Amber", "B"}, mixed
     assert mixed[0]["text"].startswith("Macaulay"), mixed
+
+    start = datetime(2026, 1, 1, 10, 0)
+    long_file = "\n".join(
+        f"[{(start + timedelta(days=i)).strftime('%Y-%m-%d %H:%M')}] Ana: day {i} note" for i in range(70)
+    ) + "\n"
+    long_load = await main.load_conversation_file(
+        file_id="f8", title="long.txt", content_b64=base64.b64encode(long_file.encode()).decode()
+    )
+    long_timeline = await main.activity_timeline(dataset_id=long_load["dataset_id"], bucket="day")
+    assert "counts" not in long_timeline and long_timeline["active_days"] == 70, long_timeline
+    assert len(long_timeline["busiest_days"]) == 15 and long_timeline["busiest_days"][0]["messages"] == 1
+
+    bom_load = await main.load_conversation_file(
+        file_id="f9", title="bom.txt", content_b64=base64.b64encode(("\ufeff" + TXT).encode("utf-8")).decode()
+    )
+    assert not bom_load["preview"][0]["text"].startswith("\ufeff"), bom_load["preview"][0]
 
     try:
         await main.activity_timeline(dataset_id=html["dataset_id"])

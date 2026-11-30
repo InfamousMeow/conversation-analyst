@@ -316,6 +316,7 @@ def _looks_like_binary_garbage(text: str) -> bool:
 
 
 async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mime_type: str, text: str) -> dict:
+    text = text.lstrip("\ufeff")
     if not text.strip():
         raise agents.ToolError(f"File '{title}' is empty.")
     if _looks_like_binary_garbage(text):
@@ -518,12 +519,27 @@ async def activity_timeline(
         }
         for g in gaps[:5]
     ]
-    return {
+    base = {
         "bucket": bucket,
         "messages_with_timestamps": len(parsed),
         "total_messages": len(record["messages"]),
         "first": chronological[0][1].strftime("%Y-%m-%d %H:%M"),
         "last": chronological[-1][1].strftime("%Y-%m-%d %H:%M"),
+    }
+    if bucket == "day" and len(ordered) > 60:
+        busiest = sorted(ordered.items(), key=lambda item: -item[1])[:15]
+        return {
+            **base,
+            "active_days": len(ordered),
+            "busiest_days": [{"day": day, "messages": count} for day, count in busiest],
+            "largest_gaps": largest_gaps,
+            "counts_note": (
+                f"{len(ordered)} distinct active days; showing only the 15 busiest to save context. "
+                "Use dataset_stats, largest_gaps and busiest_days for the overall shape, or ask the user for a narrower date range."
+            ),
+        }
+    return {
+        **base,
         "counts": ordered,
         "largest_gaps": largest_gaps,
     }
@@ -645,7 +661,7 @@ INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psycho
 ## Method — real numbers only
 1. The user gives a Google Drive link or file name. Use the google_drive_mcp connector tools: get_file_metadata or search_files (to resolve the link to a file_id, title, mime_type), then download_file_content (it returns base64 content; for Google Sheets, text/csv export is fine). For .html files download_file_content is fine too.
 2. Immediately call load_conversation_file with the file_id, title, mime_type and base64 content. It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.
-3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation.
+3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Never repeat an identical tool call with the same arguments: reuse the result you already have.
 4. Quote the actual text with find_quotes when you make a claim about what someone said. Quote precisely, verbatim, inside quotation marks; do not paraphrase and present it as a quote. An analysis without quotes from the file is an opinion, not an analysis.
 5. If a dataset_id is unknown or a tool says the file is no longer loaded, re-download and load it again without asking.
 6. If the data genuinely cannot support a claim (e.g. tone, sarcasm, what happened outside the transcript), say so explicitly, then reason about it as clearly labeled interpretation, never as counted fact.

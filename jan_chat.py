@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 import re
+import time
 import urllib.request
 from typing import Literal
 
@@ -170,7 +171,15 @@ async def chat() -> None:
             continue
         if message in {"/exit", "/quit", "exit", "quit"}:
             break
-        state = await session.run(message, on_event=_on_event)
+        heartbeat = float(os.environ.get("JAN_HEARTBEAT_SECONDS", "20"))
+        run_task = asyncio.create_task(session.run(message, on_event=_on_event))
+        next_beat = time.monotonic() + heartbeat
+        while not run_task.done():
+            await asyncio.sleep(0.5)
+            if heartbeat > 0 and time.monotonic() >= next_beat and not run_task.done():
+                print("  ... still thinking (this can take minutes on CPU)", flush=True)
+                next_beat += heartbeat
+        state = run_task.result()
         match state:
             case agents.Completed(text=text):
                 print(text if text else "[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']")

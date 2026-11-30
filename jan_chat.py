@@ -71,7 +71,14 @@ async def load_conversation_path(
     """Load a .txt, .html or .csv conversation file from this computer and return its structure and dataset_id."""
     lowered = path.lower()
     if not lowered.endswith((".txt", ".html", ".htm", ".csv")):
-        raise agents.ToolError(f"'{path}' is not a .txt, .html or .csv file.")
+        guessed = path + ".txt"
+        if os.path.isfile(guessed):
+            path, lowered = guessed, guessed.lower()
+        else:
+            raise agents.ToolError(
+                f"'{path}' is not a .txt, .html or .csv file. The name may be missing a dot before the "
+                "extension (e.g. 'messages_1 (2).txt'). Ask the user for the exact file name and path."
+            )
     if not os.path.isfile(path):
         raise agents.ToolError(f"No file at '{path}'. Check the path, or ask the user where the file is.")
     with open(path, "rb") as handle:
@@ -88,7 +95,8 @@ LOCAL_INSTRUCTIONS = main.INSTRUCTIONS.replace(
     """1. The user names a file on their computer. Call load_conversation_path with the path (ask for the folder if unclear; common locations are Documents, Downloads, Desktop). It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.""",
 ).replace(
     """5. If a dataset_id is unknown or a tool says the file is no longer loaded, re-download and load it again without asking.""",
-    """5. If a dataset_id is unknown or a tool says the file is no longer loaded, load the file again with load_conversation_path without asking.""",
+    """5. If a dataset_id is unknown or a tool says the file is no longer loaded, load the file again with load_conversation_path without asking.
+6. When a tool returns an error, read the error and fix the arguments. NEVER invent file contents, paths, or base64 data; if loading keeps failing, tell the user exactly what went wrong and ask for the correct file name or path. If you have no tool results for a claim, say so instead of guessing numbers.""",
 ).replace(
     """## Documents
 When the user asks for a report, summary, letter, or written analysis, write it and save it to their Google Drive with the connector's create_file tool (content_mime_type text/plain, or text/html for formatted reports). Confirm the title and the exact numbers you put in it. Base every claim in the document on tool results from this conversation.""",
@@ -150,7 +158,7 @@ async def chat() -> None:
         state = await session.run(message, on_event=_on_event)
         match state:
             case agents.Completed(text=text):
-                print(text)
+                print(text if text else "[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']")
             case agents.Blocked():
                 print(f"[Waiting on: {state.callbacks}]")
             case agents.Failed(error=error):

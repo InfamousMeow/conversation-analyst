@@ -31,6 +31,13 @@ async def run() -> None:
         loaded = await jan_chat.load_conversation_path(path=path)
         assert loaded["parsed_as_conversation"] is True
 
+    with tempfile.TemporaryDirectory() as folder:
+        real = os.path.join(folder, "messages_1 (2).txt")
+        with open(real, "w", encoding="utf-8") as handle:
+            handle.write("[2026-01-05 09:12] Ana: Hi.\n")
+        loaded = await jan_chat.load_conversation_path(path=os.path.join(folder, "messages_1 (2)txt"))
+        assert loaded["message_count"] == 1, loaded
+
     try:
         await jan_chat.load_conversation_path(path="C:/does/not/exist.txt")
         raise AssertionError("expected ToolError")

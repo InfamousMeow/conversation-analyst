@@ -184,9 +184,23 @@ async def load_conversation_text(
     return await _ingest(ctx, "attached", title, "", content)
 
 
+def _looks_like_binary_garbage(text: str) -> bool:
+    sample = text[:4000]
+    if not sample:
+        return True
+    printable = sum(1 for ch in sample if ch.isprintable() or ch in "\n\r\t")
+    return printable / len(sample) < 0.9
+
+
 async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mime_type: str, text: str) -> dict:
     if not text.strip():
         raise agents.ToolError(f"File '{title}' is empty.")
+    if _looks_like_binary_garbage(text):
+        raise agents.ToolError(
+            f"The content given for '{title}' is binary/corrupted data, not conversation text. "
+            "Never invent or fabricate file content; get the real file (re-download it from Drive, "
+            "or use load_conversation_path with the actual path on this computer)."
+        )
 
     lowered = (title or "").lower()
     if lowered.endswith(".csv") or "csv" in mime_type:

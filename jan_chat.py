@@ -10,12 +10,15 @@ Optional environment variables:
   JAN_BASE_URL       Jan's API root (default: http://localhost:1337/v1)
   JAN_API_KEY        any non-empty string (Jan ignores it; default "jan")
   JAN_CONTEXT_WINDOW context window of the loaded model in tokens (default 32768)
+  JAN_THEME          interface colour theme: midnight, amber, rose, forest, mono
+  JAN_HEARTBEAT_SECONDS seconds between 'still thinking' beats, 0 disables (default 20)
 """
 
 import asyncio
 import json
 import os
 import re
+import statistics
 import time
 import urllib.request
 from typing import Literal
@@ -25,6 +28,47 @@ from mistralai.vibe.harness.runtime.completion import CompletionConfigBase, Comp
 from mistralai.vibe.harness.runtime.completion.providers.openai import OpenAICompletionProvider
 
 import main
+
+os.system("")
+
+RESET = "\033[0m"
+THEMES = {
+    "midnight": {"accent": "\033[96m", "dim": "\033[90m", "error": "\033[91m", "ok": "\033[92m"},
+    "amber": {"accent": "\033[93m", "dim": "\033[90m", "error": "\033[91m", "ok": "\033[92m"},
+    "rose": {"accent": "\033[95m", "dim": "\033[90m", "error": "\033[91m", "ok": "\033[92m"},
+    "forest": {"accent": "\033[92m", "dim": "\033[90m", "error": "\033[91m", "ok": "\033[96m"},
+    "mono": {"accent": "", "dim": "", "error": "", "ok": ""},
+}
+_THEME_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "theme.txt")
+
+
+def _load_theme() -> dict:
+    name = os.environ.get("JAN_THEME", "").strip().lower()
+    if not name and os.path.isfile(_THEME_FILE):
+        with open(_THEME_FILE, encoding="utf-8") as handle:
+            name = handle.read().strip().lower()
+    return THEMES.get(name, THEMES["midnight"])
+
+
+def _save_theme(name: str) -> None:
+    with open(_THEME_FILE, "w", encoding="utf-8") as handle:
+        handle.write(name)
+
+
+THEME = _load_theme()
+
+
+def _paint(text: str, color: str) -> str:
+    return f"{color}{text}{RESET}" if color else text
+
+
+def _banner(model: str) -> str:
+    lines = ["Conversation analyst \u00b7 Jan local", f"model: {model}"]
+    width = max(len(line) for line in lines) + 4
+    top = "\u250c" + "\u2500" * width + "\u2510"
+    body = "\n".join(f"\u2502  {line.ljust(width - 2)}\u2502" for line in lines)
+    bottom = "\u2514" + "\u2500" * width + "\u2518"
+    return _paint(f"{top}\n{body}\n{bottom}", THEME["accent"])
 
 
 def _list_models(base_url: str, api_key: str) -> list[str]:
@@ -37,16 +81,16 @@ def _list_models(base_url: str, api_key: str) -> list[str]:
 def _choose_model(models: list[str]) -> str:
     if len(models) == 1:
         return models[0]
-    print("Several models are available in Jan. Which one should the analyst use?")
+    print(_paint("Several models are available in Jan. Which one should the analyst use?", THEME["accent"]))
     for number, model_id in enumerate(models, start=1):
-        print(f"  {number}. {model_id}")
+        print(f"  {_paint(str(number), THEME['accent'])}. {model_id}")
     while True:
         choice = input(f"Type a number 1-{len(models)} (Enter = 1): ").strip()
         if not choice:
             return models[0]
         if choice.isdigit() and 1 <= int(choice) <= len(models):
             return models[int(choice) - 1]
-        print("That is not one of the numbers. Try again.")
+        print(_paint("That is not one of the numbers. Try again.", THEME["error"]))
 
 
 class JanCompletionConfig(CompletionConfigBase):
@@ -144,9 +188,17 @@ async def build_agent() -> agents.Agent:
     )
 
 
+def _eta_text(turn_times: list[float]) -> str:
+    if len(turn_times) < 2:
+        return ""
+    recent = turn_times[-5:]
+    return f" (ETA ~{int(statistics.median(recent))}s \u2014 recent turns took {int(min(recent))}-{int(max(recent))}s)"
+
+
 def _on_event(event) -> None:
     if isinstance(event, agents.EntryAdded) and isinstance(event.entry, agents.ToolCallEntry):
-        print(f"\n  -> {event.entry.name}({', '.join(f'{k}={v!r}' for k, v in (event.entry.arguments or {}).items())})", flush=True)
+        args = ", ".join(f"{k}={v!r}" for k, v in (event.entry.arguments or {}).items())
+        print(f"\n  {_paint('->', THEME['accent'])} {_paint(event.entry.name, THEME['accent'])}({args})", flush=True)
     elif isinstance(event, agents.EntryCompleted) and isinstance(event.entry, agents.ToolResultEntry):
         result = event.entry
         if result.structured_content:
@@ -154,39 +206,65 @@ def _on_event(event) -> None:
         else:
             shown = " ".join(getattr(block, "text", "") for block in result.content)
         shown = " ".join(str(shown).split())[:250]
-        prefix = "ERROR " if result.is_error else ""
-        print(f"  <- {prefix}{shown}", flush=True)
+        if result.is_error:
+            print(f"  {_paint('<- ERROR', THEME['error'])} {_paint(shown, THEME['error'])}", flush=True)
+        else:
+            print(f"  {_paint('<-', THEME['dim'])} {_paint(shown, THEME['dim'])}", flush=True)
 
 
 async def chat() -> None:
     agent = await build_agent()
     session = await agent.start_session()
-    print(f"Conversation analyst (Jan local, model: {agent.model}). Type your message; /exit to quit.")
+    print(_banner(agent.model))
+    print(_paint("Type your message. Commands: /theme [name] to change colours, /themes to list them, /exit to quit.", THEME["dim"]))
+    turn_times: list[float] = []
     while True:
         try:
-            message = input("> ").strip()
+            message = input(_paint("> ", THEME["accent"])).strip()
         except (EOFError, KeyboardInterrupt):
             break
         if not message:
             continue
         if message in {"/exit", "/quit", "exit", "quit"}:
             break
+        if message == "/themes":
+            print("Available themes: " + ", ".join(sorted(THEMES)) + f" (current: {next(n for n, t in THEMES.items() if t == THEME)})")
+            continue
+        if message.startswith("/theme"):
+            parts = message.split()
+            if len(parts) == 1:
+                print("Usage: /theme midnight | amber | rose | forest | mono")
+                continue
+            name = parts[1].lower()
+            if name not in THEMES:
+                print(_paint(f"Unknown theme '{name}'. Options: {', '.join(sorted(THEMES))}", THEME["error"]))
+                continue
+            globals()["THEME"] = THEMES[name]
+            _save_theme(name)
+            print(_paint(f"Theme set to {name} (saved \u2014 it will stick next launch too).", THEME["ok"]))
+            continue
         heartbeat = float(os.environ.get("JAN_HEARTBEAT_SECONDS", "20"))
+        started = time.monotonic()
         run_task = asyncio.create_task(session.run(message, on_event=_on_event))
-        next_beat = time.monotonic() + heartbeat
+        next_beat = started + heartbeat
         while not run_task.done():
             await asyncio.sleep(0.5)
-            if heartbeat > 0 and time.monotonic() >= next_beat and not run_task.done():
-                print("  ... still thinking (this can take minutes on CPU)", flush=True)
+            if heartbeat > 0 and not run_task.done() and time.monotonic() >= next_beat:
+                elapsed = int(time.monotonic() - started)
+                eta = _eta_text(turn_times)
+                print(_paint(f"  \u00b7 still thinking, {elapsed}s elapsed{eta}", THEME["dim"]), flush=True)
                 next_beat += heartbeat
-        state = run_task.result()
+        try:
+            state = run_task.result()
+        finally:
+            turn_times.append(time.monotonic() - started)
         match state:
             case agents.Completed(text=text):
-                print(text if text else "[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']")
+                print(text if text else _paint("[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']", THEME["error"]))
             case agents.Blocked():
-                print(f"[Waiting on: {state.callbacks}]")
+                print(_paint(f"[Waiting on: {state.callbacks}]", THEME["dim"]))
             case agents.Failed(error=error):
-                print(f"[Turn failed: {error.code} {error.message}]")
+                print(_paint(f"[Turn failed: {error.code} {error.message}]", THEME["error"]))
             case _:
                 print(f"[{type(state).__name__}]")
     await session.cancel()

@@ -1,0 +1,49 @@
+"""Tests for the Jan privacy edition. Run: uv run python test_jan.py"""
+
+import asyncio
+import os
+import tempfile
+
+import jan_chat
+import main
+
+
+async def run() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "chat.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("[2026-01-05 09:12] Ana: You never listen.\n[2026-01-05 09:20] Ben: Fine. Sorry.\n")
+
+        loaded = await jan_chat.load_conversation_path(path=path)
+        assert loaded["format"] == "txt" and loaded["message_count"] == 2, loaded
+        assert loaded["speakers"] == ["Ana", "Ben"]
+
+        stats = await main.dataset_stats(dataset_id=loaded["dataset_id"])
+        assert stats["total_messages"] == 2 and stats["per_speaker"]["Ben"]["messages"] == 1
+
+        markers = await main.linguistic_markers(dataset_id=loaded["dataset_id"])
+        assert markers["total_words"] > 0
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "data.csv")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("speaker,message\nAna,hi\nBen,hello\n")
+        loaded = await jan_chat.load_conversation_path(path=path)
+        assert loaded["parsed_as_conversation"] is True
+
+    try:
+        await jan_chat.load_conversation_path(path="C:/does/not/exist.txt")
+        raise AssertionError("expected ToolError")
+    except main.agents.ToolError:
+        pass
+
+    config = jan_chat.JanCompletionConfig()
+    assert config.model == "jan-model" and config.base_url.startswith("http://localhost")
+    provider = config.build_provider()
+    assert provider is not None
+
+    print("All Jan-edition tests passed.")
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

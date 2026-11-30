@@ -1,0 +1,44 @@
+# conversation-analyst
+
+An unflinching conversation analyst built with the Mistral Agents SDK. It reads
+`.txt`, `.html` and `.csv` conversation files from your Google Drive (or attached
+directly in chat) and analyzes them through psychology, sociology, and philosophy
+lenses — with every number computed by fixed deterministic tools from your data.
+
+## Capabilities
+
+- Fetches files from Google Drive via the `google_drive_mcp` connector
+  (`search_files`, `get_file_metadata`, `download_file_content`).
+- Fixed tools: `load_conversation_file`, `load_conversation_text`,
+  `dataset_stats`, `count_terms`, `find_quotes`, `linguistic_markers`,
+  `numeric_column_stats`, `crosstab`.
+- Reads attached files passed directly in chat.
+- Writes reports back to Google Drive with the connector's `create_file`.
+- Dedicated power-and-influence examinations: how a powerful party shapes
+  another's beliefs, choices, and sense of what is normal.
+
+## Local use
+
+```bash
+uv sync
+uv run python test_tools.py   # deterministic tool tests, no model needed
+uv run agents chat            # live chat; needs MISTRAL_API_KEY in .env
+```
+
+## Deploy (Mistral-managed)
+
+Push this repository to GitHub, then from the project directory:
+
+```bash
+uv run agents deploy
+```
+
+The Google Drive connector runs as the session user (on-behalf-of), so the
+deployment is hardened by default. Chat with it by name:
+
+```bash
+uv run agents chat conversation-analyst
+```
+
+or in Vibe Code Web at the URL the deploy prints
+(`https://chat.mistral.ai/managed-agents/conversation-analyst?...`).

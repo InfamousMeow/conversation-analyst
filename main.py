@@ -413,34 +413,65 @@ async def dataset_stats(ctx: agents.ToolCallbackContext, /, dataset_id: str) -> 
 
 
 @agents.tool(model_access="direct")
+def _date_filter(messages: list[dict], from_date: str | None, to_date: str | None, title: str) -> list[dict]:
+    if from_date is None and to_date is None:
+        return messages
+    try:
+        start = datetime.strptime(from_date, "%Y-%m-%d").date() if from_date else None
+        end = datetime.strptime(to_date, "%Y-%m-%d").date() if to_date else None
+    except ValueError:
+        raise agents.ToolError("Dates must be YYYY-MM-DD, e.g. 2026-09-01.")
+    filtered = []
+    for message in messages:
+        ts = _parse_ts(message.get("timestamp"))
+        if ts is None:
+            continue
+        day = ts.date()
+        if (start is None or day >= start) and (end is None or day <= end):
+            filtered.append(message)
+    if not filtered:
+        raise agents.ToolError(
+            f"No timestamped messages in '{title}' between {from_date or 'the beginning'} and {to_date or 'the end'}. "
+            "Check the date range (the file's time_range is in dataset_stats) and retry."
+        )
+    return filtered
+
+
 async def count_terms(
     ctx: agents.ToolCallbackContext,
     /,
     dataset_id: str,
     terms: Annotated[list[str], Field(description="Terms to count, matched case-insensitively as substrings.")],
     speaker: Annotated[str | None, Field(description="Restrict the count to one speaker.")] = None,
+    from_date: Annotated[str | None, Field(description="Only count messages on/after this date, YYYY-MM-DD.")] = None,
+    to_date: Annotated[str | None, Field(description="Only count messages on/before this date, YYYY-MM-DD.")] = None,
 ) -> dict:
-    """Count exact occurrences of terms in a loaded conversation, total and per speaker."""
+    """Count exact occurrences of terms in a loaded conversation, total and per speaker, optionally within a date range."""
     record = _get(ctx.session.id, dataset_id)
     if record["messages"] is None:
         raise agents.ToolError("count_terms works on conversation content; use numeric_column_stats or dataset_stats for CSV data.")
     messages = [m for m in record["messages"] if speaker is None or m["speaker"].lower() == speaker.lower()]
     if speaker is not None and not messages:
         raise agents.ToolError(f"No speaker named '{speaker}'. Call dataset_stats to list the speakers.")
+    messages = _date_filter(messages, from_date, to_date, record["title"])
     results = {}
     for term in terms:
         needle = term.lower()
         occurrences = 0
         message_hits = 0
         per_speaker: dict[str, int] = {}
-        for message in record["messages"]:
+        for message in messages:
             count = message["text"].lower().count(needle)
             if count:
                 occurrences += count
                 message_hits += 1
                 per_speaker[message["speaker"]] = per_speaker.get(message["speaker"], 0) + count
         results[term] = {"occurrences": occurrences, "messages_containing": message_hits, "per_speaker": per_speaker}
-    return {"terms": results, "messages_scanned": len(messages) if speaker else len(record["messages"])}
+    return {
+        "terms": results,
+        "messages_scanned": len(messages),
+        "date_range": {"from": from_date, "to": to_date} if (from_date or to_date) else None,
+    }
 
 
 @agents.tool(model_access="direct")
@@ -450,15 +481,18 @@ async def find_quotes(
     dataset_id: str,
     query: Annotated[str, Field(description="Text to search for, case-insensitive.")],
     limit: Annotated[int, Field(description="Maximum number of quotes to return.", ge=1, le=20)] = 5,
+    from_date: Annotated[str | None, Field(description="Only search messages on/after this date, YYYY-MM-DD.")] = None,
+    to_date: Annotated[str | None, Field(description="Only search messages on/before this date, YYYY-MM-DD.")] = None,
 ) -> dict:
-    """Find real quotes: messages containing a query, with speaker and exact excerpt."""
+    """Find real quotes: messages containing a query, with speaker and exact excerpt, optionally within a date range."""
     record = _get(ctx.session.id, dataset_id)
     if record["messages"] is None:
         source = [str(row) for row in (record["rows"] or [])]
     else:
+        filtered = _date_filter(record["messages"], from_date, to_date, record["title"])
         source = [
             f'{m["speaker"]} [{m["timestamp"]}]: {m["text"]}' if m.get("timestamp") else f'{m["speaker"]}: {m["text"]}'
-            for m in record["messages"]
+            for m in filtered
         ]
     needle = query.lower()
     matches = [line for line in source if needle in line.lower()]
@@ -661,7 +695,7 @@ INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psycho
 ## Method — real numbers only
 1. The user gives a Google Drive link or file name. Use the google_drive_mcp connector tools: get_file_metadata or search_files (to resolve the link to a file_id, title, mime_type), then download_file_content (it returns base64 content; for Google Sheets, text/csv export is fine). For .html files download_file_content is fine too.
 2. Immediately call load_conversation_file with the file_id, title, mime_type and base64 content. It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.
-3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Never repeat an identical tool call with the same arguments: reuse the result you already have.
+3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms and find_quotes to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Never repeat an identical tool call with the same arguments: reuse the result you already have.
 4. Quote the actual text with find_quotes when you make a claim about what someone said. Quote precisely, verbatim, inside quotation marks; do not paraphrase and present it as a quote. An analysis without quotes from the file is an opinion, not an analysis.
 5. If a dataset_id is unknown or a tool says the file is no longer loaded, re-download and load it again without asking.
 6. If the data genuinely cannot support a claim (e.g. tone, sarcasm, what happened outside the transcript), say so explicitly, then reason about it as clearly labeled interpretation, never as counted fact.

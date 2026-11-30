@@ -181,6 +181,26 @@ async def run() -> None:
     )
     assert not bom_load["preview"][0]["text"].startswith("\ufeff"), bom_load["preview"][0]
 
+    ranged = await main.count_terms(
+        dataset_id=long_load["dataset_id"], terms=["note"], from_date="2026-02-01", to_date="2026-02-10"
+    )
+    assert ranged["messages_scanned"] == 10 and ranged["terms"]["note"]["occurrences"] == 10, ranged
+    ranged_quotes = await main.find_quotes(
+        dataset_id=long_load["dataset_id"], query="day 31 note", from_date="2026-02-01", to_date="2026-02-10"
+    )
+    assert ranged_quotes["total_matches"] == 1 and "2026-02-01" in ranged_quotes["quotes"][0]["excerpt"], ranged_quotes
+
+    try:
+        await main.count_terms(dataset_id=long_load["dataset_id"], terms=["note"], from_date="2026-13-01")
+        raise AssertionError("expected ToolError")
+    except main.agents.ToolError:
+        pass
+    try:
+        await main.find_quotes(dataset_id=long_load["dataset_id"], query="day", from_date="2027-01-01")
+        raise AssertionError("expected ToolError")
+    except main.agents.ToolError:
+        pass
+
     try:
         await main.activity_timeline(dataset_id=html["dataset_id"])
         raise AssertionError("expected ToolError")

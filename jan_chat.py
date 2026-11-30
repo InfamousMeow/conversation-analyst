@@ -22,7 +22,9 @@ import statistics
 import sys
 import time
 import urllib.request
-from typing import Literal
+from typing import Annotated, Literal
+
+from pydantic import Field
 
 from mistralai import agents
 from mistralai.vibe.harness.runtime.completion import CompletionConfigBase, CompletionProvider
@@ -140,6 +142,78 @@ async def load_conversation_path(
     return await main._ingest(ctx, "local", title, mime, text)
 
 
+KB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge")
+SESSIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions")
+
+
+@agents.tool(model_access="direct")
+async def save_note(ctx: agents.ToolCallbackContext, /, title: str, content: str) -> dict:
+    """Save a finding, report or summary as a markdown note in the local knowledge base folder."""
+    os.makedirs(KB_DIR, exist_ok=True)
+    safe = re.sub(r"[^A-Za-z0-9 _-]", "", title).strip() or "note"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(KB_DIR, f"{stamp}-{safe[:60]}.md")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(f"# {title}\n\n{content}\n")
+    return {"saved": path, "title": title}
+
+
+@agents.tool(model_access="direct")
+async def search_knowledge_base(ctx: agents.ToolCallbackContext, /, query: str) -> dict:
+    """Search previously saved notes in the knowledge base for lines matching the query."""
+    if not os.path.isdir(KB_DIR):
+        return {"matches": [], "total": 0, "note": "the knowledge base is empty"}
+    needle = query.lower().strip()
+    matches = []
+    for name in sorted(os.listdir(KB_DIR), reverse=True):
+        if not name.lower().endswith((".md", ".txt")):
+            continue
+        with open(os.path.join(KB_DIR, name), encoding="utf-8", errors="replace") as handle:
+            for number, line in enumerate(handle, 1):
+                if needle and needle in line.lower():
+                    matches.append({"file": name, "line": number, "text": line.strip()[:200]})
+                if len(matches) >= 30:
+                    break
+        if len(matches) >= 30:
+            break
+    return {"matches": matches, "total": len(matches)}
+
+
+@agents.tool(model_access="direct")
+async def search_local_files(
+    ctx: agents.ToolCallbackContext,
+    /,
+    directory: Annotated[str, Field(description="Folder to look in, e.g. the user's Downloads folder.")],
+    query: Annotated[str, Field(description="Only include files whose text contains this (empty = list all).", )] = "",
+) -> dict:
+    """Find conversation files (.txt/.html/.csv) in a folder, optionally only those containing query text."""
+    folder = os.path.expanduser(directory.strip() or "~/Downloads")
+    if not os.path.isdir(folder):
+        raise agents.ToolError(f"No folder at '{folder}'. Ask the user for the correct folder.")
+    needle = query.lower().strip()
+    results = []
+    for name in sorted(os.listdir(folder)):
+        if not name.lower().endswith((".txt", ".html", ".htm", ".csv")):
+            continue
+        path = os.path.join(folder, name)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue
+        entry = {"file": name, "path": path, "size_kb": round(size / 1024, 1)}
+        if needle:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as handle:
+                    hits = handle.read(2_000_000).lower().count(needle)
+            except OSError:
+                continue
+            if hits == 0:
+                continue
+            entry["query_hits"] = hits
+        results.append(entry)
+    return {"directory": folder, "files": results[:50], "total": len(results)}
+
+
 LOCAL_INSTRUCTIONS = main.INSTRUCTIONS.replace(
     """1. The user gives a Google Drive link or file name. Use the google_drive_mcp connector tools: get_file_metadata or search_files (to resolve the link to a file_id, title, mime_type), then download_file_content (it returns base64 content; for Google Sheets, text/csv export is fine). For .html files download_file_content is fine too.
 2. Immediately call load_conversation_file with the file_id, title, mime_type and base64 content. It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.""",
@@ -163,6 +237,11 @@ If the user pastes a conversation directly in the chat, call load_conversation_t
     "You are an unflinching conversation analyst: a clinical psychologist who is not afraid to get down to the nitty-gritty, with serious grounding in sociology and philosophy. You read the conversation files on this computer and tell the user the truth about what is happening in them",
 )
 
+LOCAL_INSTRUCTIONS += """
+
+## Local extras
+You also have save_note (save a finding, report or summary to the knowledge base as a note), search_knowledge_base (search saved notes for lines matching a query) and search_local_files (list conversation files in a folder, or find which ones contain a query). Use save_note when the user asks you to remember something or right after a major analysis. Use search_knowledge_base before asking the user to re-explain something they may have told you before. Use search_local_files when the user cannot remember a file name or asks what files exist."""
+
 
 async def build_agent() -> agents.Agent:
     base_url = os.environ.get("JAN_BASE_URL", "http://localhost:1337/v1")
@@ -185,13 +264,21 @@ async def build_agent() -> agents.Agent:
             main.linguistic_markers,
             main.numeric_column_stats,
             main.crosstab,
+            save_note,
+            search_knowledge_base,
+            search_local_files,
         ],
         completion=config,
     )
 
 
-SPIN_FRAMES = "|/-\\"
+SPIN_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _spin = {"width": 0}
+_turn_stats = {"calls": 0, "errors": 0, "last": None}
+
+
+def _stamp() -> str:
+    return time.strftime("[%H:%M:%S] ")
 
 
 def _clear_spin() -> None:
@@ -218,10 +305,15 @@ def _eta_text(turn_times: list[float]) -> str:
 def _on_event(event) -> None:
     if isinstance(event, agents.EntryAdded) and isinstance(event.entry, agents.ToolCallEntry):
         _clear_spin()
+        _turn_stats["calls"] += 1
+        _turn_stats["last"] = f"called {event.entry.name}"
         args = ", ".join(f"{k}={v!r}" for k, v in (event.entry.arguments or {}).items())
-        print(f"\n  {_paint('->', THEME['accent'])} {_paint(event.entry.name, THEME['accent'])}({args})", flush=True)
+        print(f"\n{_stamp()}  {_paint('->', THEME['accent'])} {_paint(event.entry.name, THEME['accent'])}({args})", flush=True)
     elif isinstance(event, agents.EntryCompleted) and isinstance(event.entry, agents.ToolResultEntry):
         _clear_spin()
+        _turn_stats["last"] = f"{'ERROR from' if event.entry.is_error else 'result from'} {event.entry.name}"
+        if event.entry.is_error:
+            _turn_stats["errors"] += 1
         result = event.entry
         if result.structured_content:
             shown = json.dumps(result.structured_content, ensure_ascii=False)
@@ -234,12 +326,92 @@ def _on_event(event) -> None:
             print(f"  {_paint('<-', THEME['dim'])} {_paint(shown, THEME['dim'])}", flush=True)
 
 
+HELP_TEXT = """Commands:
+  /help              show this help
+  /themes            list colour themes
+  /theme <name>      switch colours (midnight, amber, rose, forest, mono) — saved for next launch
+  /history           short recap of everything said this session
+  /save <name>       save this chat so you can come back to it
+  /sessions          list saved chats
+  /load <name>       restore a saved chat, memory included
+  /exit              quit
+
+Examples (edit the path to your file):
+  load C:\\Users\\me\\Downloads\\chat.txt and tell me who talks more, with real numbers
+  show me the dataset_stats output only — no interpretation yet
+  quote 5 exact lines where one person sets the agenda, with timestamps
+  explain Goffman's face-work using a moment from this conversation
+Anything else you type is just chat — greet me, ask me things, think out loud."""
+
+
+def _turn_status(started: float) -> str:
+    parts = [f"{int(time.monotonic() - started)}s elapsed"]
+    if _turn_stats["calls"]:
+        parts.append(f"{_turn_stats['calls']} tool call{'s' if _turn_stats['calls'] != 1 else ''}")
+    if _turn_stats["errors"]:
+        parts.append(f"{_turn_stats['errors']} error{'s' if _turn_stats['errors'] != 1 else ''}")
+    if _turn_stats["last"]:
+        parts.append(f"last: {_turn_stats['last']}")
+    return ", ".join(parts)
+
+
+def _safe_name(name: str) -> str:
+    return "".join(c for c in name if c.isalnum() or c in "-_") or "session"
+
+
+def _save_transcript(name: str, transcript: list[dict]) -> str:
+    os.makedirs(SESSIONS_DIR, exist_ok=True)
+    path = os.path.join(SESSIONS_DIR, _safe_name(name) + ".json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(transcript, handle, ensure_ascii=False, indent=1)
+    return path
+
+
+def _load_transcript(name: str) -> list[dict] | None:
+    path = os.path.join(SESSIONS_DIR, _safe_name(name) + ".json")
+    if not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as handle:
+        loaded = json.load(handle)
+    return loaded if isinstance(loaded, list) else None
+
+
+def _list_transcripts() -> list[str]:
+    if not os.path.isdir(SESSIONS_DIR):
+        return []
+    return sorted(fn[:-5] for fn in os.listdir(SESSIONS_DIR) if fn.endswith(".json"))
+
+
+async def _run_turn(session, message: str, turn_times: list[float]):
+    update_every = float(os.environ.get("JAN_UPDATE_SECONDS", "60"))
+    started = time.monotonic()
+    run_task = asyncio.create_task(session.run(message, on_event=_on_event))
+    next_update = started + update_every
+    frame = 0
+    while not run_task.done():
+        await asyncio.sleep(0.25)
+        frame += 1
+        status = _turn_status(started) + _eta_text(turn_times)
+        _draw_spin(frame, _paint(f"  {SPIN_FRAMES[frame % len(SPIN_FRAMES)]} {status}", THEME["dim"]))
+        if update_every > 0 and not run_task.done() and time.monotonic() >= next_update:
+            _clear_spin()
+            print(_stamp() + _paint(f"still working: {status}", THEME["dim"]), flush=True)
+            next_update += update_every
+    _clear_spin()
+    try:
+        state = run_task.result()
+    finally:
+        turn_times.append(time.monotonic() - started)
+    return state
+
+
 async def chat() -> None:
     agent = await build_agent()
     session = await agent.start_session()
-    print(_banner(agent.model))
-    print(_paint("Type your message. Commands: /theme [name] to change colours, /themes to list them, /exit to quit.", THEME["dim"]))
+    transcript: list[dict] = []
     turn_times: list[float] = []
+    print(_banner(agent.model))
+    print(_paint("Type your message, or /help for commands and examples. :3", THEME["dim"]))
     while True:
         try:
             message = input(_paint("> ", THEME["accent"])).strip()
@@ -249,6 +421,9 @@ async def chat() -> None:
             continue
         if message in {"/exit", "/quit", "exit", "quit"}:
             break
+        if message in {"/help", "/commands", "help", "?"}:
+            print(HELP_TEXT)
+            continue
         if message == "/themes":
             print("Available themes: " + ", ".join(sorted(THEMES)) + f" (current: {next(n for n, t in THEMES.items() if t == THEME)})")
             continue
@@ -263,37 +438,84 @@ async def chat() -> None:
                 continue
             globals()["THEME"] = THEMES[name]
             _save_theme(name)
-            print(_paint(f"Theme set to {name} (saved \u2014 it will stick next launch too).", THEME["ok"]))
+            print(_paint(f"Theme set to {name} (saved — it will stick next launch too).", THEME["ok"]))
             continue
-        heartbeat = float(os.environ.get("JAN_HEARTBEAT_SECONDS", "20"))
-        started = time.monotonic()
-        run_task = asyncio.create_task(session.run(message, on_event=_on_event))
-        next_beat = started
-        frame = 0
-        while not run_task.done():
-            await asyncio.sleep(0.25)
-            frame += 1
-            if heartbeat > 0 and not run_task.done() and time.monotonic() >= next_beat:
-                elapsed = int(time.monotonic() - started)
-                spin_line = f"  {SPIN_FRAMES[frame % len(SPIN_FRAMES)]} thinking, {elapsed}s elapsed{_eta_text(turn_times)}"
-                _draw_spin(frame, _paint(spin_line, THEME["dim"]))
-                next_beat += 1
-        _clear_spin()
-        try:
-            state = run_task.result()
-        finally:
-            turn_times.append(time.monotonic() - started)
+        if message == "/history":
+            if not transcript:
+                print(_paint("Nothing to show yet — this session has no turns.", THEME["dim"]))
+                continue
+            for entry in transcript:
+                who = "you" if entry.get("role") == "user" else "analyst"
+                text = " ".join(str(entry.get("text", "")).split())
+                if len(text) > 160:
+                    text = text[:157] + "..."
+                print(_paint(f"{who}:", THEME["accent"]) + " " + text)
+            continue
+        if message in {"/sessions", "/saved"}:
+            names = _list_transcripts()
+            print("Saved sessions: " + (", ".join(names) if names else "(none yet — save one with /save <name>)"))
+            continue
+        if message.startswith("/save"):
+            parts = message.split(maxsplit=1)
+            if len(parts) < 2:
+                print("Usage: /save <name>")
+                continue
+            path = _save_transcript(parts[1].strip(), transcript)
+            print(_paint(f"Saved {len(transcript)} turns to {path}", THEME["ok"]))
+            continue
+        if message.startswith("/load"):
+            parts = message.split(maxsplit=1)
+            if len(parts) < 2:
+                print("Usage: /load <name> (see /sessions)")
+                continue
+            loaded = _load_transcript(parts[1].strip())
+            if loaded is None:
+                print(_paint(f"No saved session called '{parts[1].strip()}'. Try /sessions to list saved ones.", THEME["error"]))
+                continue
+            transcript = [e for e in loaded if isinstance(e, dict) and e.get("role") in {"user", "assistant"}]
+            await session.cancel()
+            session = await agent.start_session()
+            restored = []
+            for entry in transcript[-40:]:
+                restored.append(f"{entry.get('role', '?')}: {str(entry.get('text', ''))[:4000]}")
+            restore_message = (
+                "RESTORED CONVERSATION — for continuity. Below is the earlier chat between "
+                "the user and you, role-prefixed. Treat it as shared memory; do not "
+                "re-analyse it unless asked. Previously loaded dataset_ids are gone, so "
+                "reload any file before quoting it.\n\n"
+                + "\n\n".join(restored)
+                + "\n\nAcknowledge the restore in one short line, then wait."
+            )
+            print(_paint(f"Loaded {len(transcript)} turns from '{parts[1].strip()}'. Waking up with memory...", THEME["ok"]))
+            _turn_stats.update(calls=0, errors=0, last=None)
+            state = await _run_turn(session, restore_message, turn_times)
+            match state:
+                case agents.Completed(text=text):
+                    reply = text or "(restored — say hi whenever you're ready)"
+                    transcript.append({"role": "assistant", "text": reply})
+                    print(reply)
+                case agents.Failed(error=error):
+                    print(_paint(f"[Restore turn failed: {error.code} {error.message}]", THEME["error"]))
+                case _:
+                    print(f"[{type(state).__name__}]")
+            continue
+        transcript.append({"role": "user", "text": message})
+        _turn_stats.update(calls=0, errors=0, last=None)
+        state = await _run_turn(session, message, turn_times)
         match state:
             case agents.Completed(text=text):
-                print(text if text else _paint("[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']", THEME["error"]))
+                if text:
+                    transcript.append({"role": "assistant", "text": text})
+                else:
+                    print(_paint("[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']", THEME["error"]))
+                    transcript.append({"role": "assistant", "text": "[empty turn]"})
             case agents.Blocked():
                 print(_paint(f"[Waiting on: {state.callbacks}]", THEME["dim"]))
             case agents.Failed(error=error):
                 print(_paint(f"[Turn failed: {error.code} {error.message}]", THEME["error"]))
+                transcript.append({"role": "assistant", "text": f"[Turn failed: {error.code} {error.message}]"})
             case _:
                 print(f"[{type(state).__name__}]")
     await session.cancel()
-
-
 if __name__ == "__main__":
     asyncio.run(chat())

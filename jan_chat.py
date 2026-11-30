@@ -15,6 +15,7 @@ Optional environment variables:
 import asyncio
 import json
 import os
+import re
 import urllib.request
 from typing import Literal
 
@@ -71,9 +72,13 @@ async def load_conversation_path(
     """Load a .txt, .html or .csv conversation file from this computer and return its structure and dataset_id."""
     lowered = path.lower()
     if not lowered.endswith((".txt", ".html", ".htm", ".csv")):
-        guessed = path + ".txt"
-        if os.path.isfile(guessed):
-            path, lowered = guessed, guessed.lower()
+        candidates = [
+            path + ".txt",
+            re.sub(r"(?<!\.)txt$", ".txt", path, flags=re.IGNORECASE),
+        ]
+        found = next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
+        if found:
+            path, lowered = found, found.lower()
         else:
             raise agents.ToolError(
                 f"'{path}' is not a .txt, .html or .csv file. The name may be missing a dot before the "

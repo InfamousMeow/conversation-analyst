@@ -26,7 +26,7 @@ from tkinter import simpledialog
 from tkinter.scrolledtext import ScrolledText
 
 import jan_chat
-from jan_chat import HELP_TEXT, SPIN_FRAMES, SESSIONS_DIR, _eta_text, _list_transcripts, _load_transcript, _save_transcript, _turn_stats
+from jan_chat import HELP_TEXT, SPIN_FRAMES, _eta_text, _list_transcripts, _load_transcript, _save_transcript, _turn_stats
 
 GUI_THEMES = {
     "plum": {
@@ -63,6 +63,25 @@ GUI_THEMES = {
     },
 }
 _THEME_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui_theme.txt")
+
+
+def _load_gui_theme() -> dict:
+    try:
+        with open(_THEME_FILE, encoding="utf-8") as handle:
+            name = handle.read().strip().lower()
+        if name in GUI_THEMES:
+            return GUI_THEMES[name]
+    except OSError:
+        pass
+    return GUI_THEMES["plum"]
+
+
+def _save_gui_theme(name: str) -> None:
+    try:
+        with open(_THEME_FILE, "w", encoding="utf-8") as handle:
+            handle.write(name)
+    except OSError:
+        pass
 
 STATUS_PANDA = {
     "connecting": "waking up…",

@@ -280,6 +280,7 @@ async def build_agent() -> agents.Agent:
     return agents.Agent(
         model=model,
         instructions=LOCAL_INSTRUCTIONS,
+        builtins=agents.Builtins.none(),
         tools=[
             main.load_conversation_file,
             main.load_conversation_text,

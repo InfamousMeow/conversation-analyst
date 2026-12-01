@@ -153,6 +153,7 @@ class AnalystApp:
         self.font_quote = ("Segoe UI", max(8, self.font_size - 2), "italic")
         self.card_rows: list[list] = []
         self.panda_phase = 0
+        self.panda_state = "connecting"
 
         root.title(f"Conversation analyst — {jan_chat._server_name()}")
         root.geometry("1180x720")

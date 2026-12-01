@@ -315,6 +315,23 @@ async def build_agent() -> agents.Agent:
 SPIN_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _spin = {"width": 0}
 _turn_stats = {"calls": 0, "errors": 0, "last": None}
+_active_turn = {"id": None}
+
+
+def _track_turn(event) -> None:
+    if isinstance(event, agents.TurnStarted) and event.turn_id:
+        _active_turn["id"] = event.turn_id
+
+
+async def interrupt_active_turn(session, turn_id: str | None = None) -> bool:
+    tid = turn_id or _active_turn["id"]
+    if not tid:
+        return False
+    try:
+        result = await agents.Turn(session, tid).interrupt()
+        return not isinstance(result, agents.TurnConflict)
+    except Exception:
+        return False
 
 
 def _stamp() -> str:
@@ -343,6 +360,7 @@ def _eta_text(turn_times: list[float]) -> str:
 
 
 def _on_event(event) -> None:
+    _track_turn(event)
     if isinstance(event, agents.EntryAdded) and isinstance(event.entry, agents.ToolCallEntry):
         _clear_spin()
         _turn_stats["calls"] += 1
@@ -492,6 +510,8 @@ async def _run_turn(session, message: str, turn_times: list[float]):
                 await run_task
             except BaseException:
                 pass
+            if await interrupt_active_turn(session):
+                print(_stamp() + _paint("Interrupted the stuck turn — the session stays usable.", THEME["dim"]), flush=True)
             turn_times.append(time.monotonic() - started)
             print(_stamp() + _paint(f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try sending again; if it keeps happening, quit and restart this window.]", THEME["error"]), flush=True)
             return None
@@ -620,6 +640,13 @@ async def chat() -> None:
                 continue
             if recovery_message_for(state) is not None:
                 print(_stamp() + _paint("Auto-recovery didn't fix it — over to you.", THEME["error"]))
+        if isinstance(state, agents.Busy):
+            print(_stamp() + _paint("The session still had a stuck turn running — interrupting it and sending again.", THEME["dim"]))
+            await interrupt_active_turn(session, state.active_turn_id)
+            _turn_stats.update(calls=0, errors=0, last=None)
+            state = await _run_turn(session, message, turn_times)
+            if state is None:
+                continue
         match state:
             case agents.Completed(text=text):
                 if text:

@@ -369,6 +369,7 @@ class AnalystApp:
         return chosen
 
     def _on_event(self, event) -> None:
+        jan_chat._track_turn(event)
         if isinstance(event, jan_chat.agents.EntryAdded) and isinstance(event.entry, jan_chat.agents.ToolCallEntry):
             _turn_stats["calls"] += 1
             _turn_stats["last"] = f"called {event.entry.name}"
@@ -398,6 +399,8 @@ class AnalystApp:
             self.q.put(("state", "idle"))
             self.q.put(("chat", "error", f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try again; if it keeps happening, restart this window.]")
             )
+            if await jan_chat.interrupt_active_turn(self.session):
+                self.q.put(("chat", "system", "↻ Interrupted the stuck turn — the session stays usable."))
             return None
         except Exception as error:
             self.q.put(("state", "idle"))
@@ -424,6 +427,14 @@ class AnalystApp:
                 return
             if jan_chat.recovery_message_for(state) is not None:
                 self.q.put(("chat", "system", "↻ Auto-recovery didn't fix it — over to you."))
+        if isinstance(state, jan_chat.agents.Busy):
+            self.q.put(("chat", "system", "↻ The session still had a stuck turn — interrupting it and sending again."))
+            await jan_chat.interrupt_active_turn(self.session, state.active_turn_id)
+            _turn_stats.update(calls=0, errors=0, last=None)
+            self.turn_started = time.monotonic()
+            state = await self._attempt(message)
+            if state is None:
+                return
         match state:
             case jan_chat.agents.Completed(text=text):
                 if text:

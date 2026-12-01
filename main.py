@@ -30,6 +30,19 @@ WHATSAPP_PATTERN = re.compile(
 )
 NAME_MESSAGE_PATTERN = re.compile(r"^\[?([A-Za-z0-9 ._'&-]{1,60})\]?(?:\s*\([^)]{0,40}\))?\s*:\s(.*)$")
 
+ARTIFACT_PATTERN = re.compile(
+    r"^(?:"
+    r"(?:Message|Author|Channel|Guild|Server|User|Recipient)\s*ID\s*:|"
+    r"Provenance\s*:|Attachments?\s*:|"
+    r"#{1,6}\s|"
+    r"Discord export\s*$|"
+    r"Page \d+|"
+    r"(?:\\)?-{3,}\s*$|"
+    r"={3,}"
+    r")",
+    re.IGNORECASE,
+)
+
 DATE_PARTS = [
     r"\d{1,4}[./-]\d{1,4}[./-]\d{2,4}",
     r"\d{1,2}-[A-Za-z]{3,9}-\d{2,4}",
@@ -40,7 +53,7 @@ TIME_PART = r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap]\.?[Mm]?\.?)?"
 TIMESTAMP_PREFIX = re.compile(
     r"^\[?\s*(?:(?:sent|date|time)\s*[:\-]\s*)?"
     r"((?:" + "|".join(DATE_PARTS) + r")?\s*,?\s*" + TIME_PART + r")"
-    r"\s*\]?\s*[-\u2013\u2014]?\s*",
+    r"\s*\]?\s*[-\u2013\u2014|]?\s*",
     re.IGNORECASE,
 )
 
@@ -48,6 +61,9 @@ TS_FORMATS = [
     "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %I:%M %p",
     "%d/%m/%y %H:%M", "%d/%m/%y %I:%M %p",
     "%m/%d/%Y %H:%M", "%m/%d/%Y %I:%M %p",
+    "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y, %I:%M %p", "%m/%d/%Y, %I:%M:%S %p",
+    "%d/%m/%Y, %I:%M %p", "%d/%m/%Y, %I:%M:%S %p",
+    "%m/%d/%Y, %H:%M", "%m/%d/%Y, %H:%M:%S", "%d/%m/%Y, %H:%M", "%d/%m/%Y, %H:%M:%S",
     "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M",
     "%d.%m.%Y %H:%M", "%d.%m.%y %H:%M",
     "%d-%b-%y %H:%M", "%d-%b-%y %I:%M %p", "%d-%b-%Y %H:%M", "%d-%b-%Y %I:%M %p",
@@ -80,14 +96,19 @@ def _parse_ts(raw: str | None) -> datetime | None:
 def _looks_like_speaker(line: str) -> bool:
     if not line or len(line) > 40:
         return False
+    if line[0] in "#>\\|`":
+        return False
+    if "|" in line or ":" in line:
+        return False
     if len(line.split()) > 6:
         return False
     return line[-1] not in ".!?,;"
 
 
 def _parse_timestamped_blocks(text: str) -> list[dict]:
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not ARTIFACT_PATTERN.match(line.strip())]
     messages: list[dict] = []
+    known: set[str] = set()
     pending = {"speaker": None, "body": [], "timestamp": None}
 
     def flush() -> None:
@@ -108,7 +129,7 @@ def _parse_timestamped_blocks(text: str) -> list[dict]:
                         speaker, joined = body[idx].strip(), "\n".join(body[idx + 1:]).strip()
                         break
         if speaker is None:
-            speaker = messages[-1]["speaker"] if messages else "unknown"
+            speaker = messages[-1]["speaker"] if messages else "preamble"
         if timestamp is not None or joined:
             messages.append({"speaker": speaker, "text": joined, "timestamp": timestamp or ""})
         pending.update(speaker=None, body=[], timestamp=None)
@@ -127,10 +148,22 @@ def _parse_timestamped_blocks(text: str) -> list[dict]:
         named = NAME_MESSAGE_PATTERN.match(rest)
         if named:
             pending["speaker"] = named.group(1).strip()
+            known.add(pending["speaker"])
             if named.group(2).strip():
                 pending["body"].append(named.group(2).strip())
         elif _looks_like_speaker(rest):
-            pending["speaker"] = rest
+            if rest in known:
+                pending["speaker"] = rest
+            else:
+                prefix = next((name for name in known if rest.startswith(name + " ")), None)
+                if prefix:
+                    pending["speaker"] = prefix
+                    trailing = rest[len(prefix):].strip()
+                    if trailing:
+                        pending["body"].append(trailing)
+                else:
+                    pending["speaker"] = rest
+                    known.add(rest)
         else:
             pending["body"].append(rest)
     flush()
@@ -198,7 +231,7 @@ def _match_message_line(line: str) -> tuple[str, str, str] | None:
 
 
 def _parse_conversation(text: str) -> list[dict]:
-    non_empty = [line.strip() for line in text.splitlines() if line.strip()]
+    non_empty = [line.strip() for line in text.splitlines() if line.strip() and not ARTIFACT_PATTERN.match(line.strip())]
     combined = sum(1 for line in non_empty if _match_message_line(line))
     timestamped = sum(1 for line in non_empty if _split_timestamp(line)[0] is not None)
     if timestamped >= 3 and timestamped >= combined:

@@ -130,7 +130,7 @@ async def load_conversation_path(
 ) -> dict:
     """Load a .txt, .html or .csv conversation file from this computer and return its structure and dataset_id."""
     lowered = path.lower()
-    if not lowered.endswith((".txt", ".html", ".htm", ".csv")):
+    if not lowered.endswith((".txt", ".md", ".html", ".htm", ".csv")):
         candidates = [
             path + ".txt",
             re.sub(r"(?<!\.)txt$", ".txt", path, flags=re.IGNORECASE),
@@ -149,7 +149,7 @@ async def load_conversation_path(
         content = handle.read()
     text = content.decode("utf-8", errors="replace")
     title = os.path.basename(path)
-    mime = "text/csv" if lowered.endswith(".csv") else "text/html" if lowered.endswith((".html", ".htm")) else "text/plain"
+    mime = "text/csv" if lowered.endswith(".csv") else "text/html" if lowered.endswith((".html", ".htm")) else "text/markdown" if lowered.endswith(".md") else "text/plain"
     return await main._ingest(ctx, "local", title, mime, text)
 
 
@@ -204,7 +204,7 @@ async def search_local_files(
     needle = query.lower().strip()
     results = []
     for name in sorted(os.listdir(folder)):
-        if not name.lower().endswith((".txt", ".html", ".htm", ".csv")):
+        if not name.lower().endswith((".txt", ".md", ".html", ".htm", ".csv")):
             continue
         path = os.path.join(folder, name)
         try:

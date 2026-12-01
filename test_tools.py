@@ -68,6 +68,59 @@ Reacted \U0001f9a6 to your message
 Nov 29, 2026 1:24 am
 """
 
+DISCORD_MD = r"""## A. Prompts for the GUI
+
+> You are a conversation analyst. Analyse the excerpt below for power imbalance.
+
+\---
+
+Provenance: Discord message export, channel 804690953428271135, covering June 25, 2021. Author key: 794555351290478622 = Amber (psychicanomaly), 456226577798135808 = B (Deleted User).
+
+=== BLOCK 1: June 25, 2021, ~2:25-2:31 PM ===
+
+6/25/2021, 2:25:44 PM | Deleted User
+
+I usually do
+
+Message ID: 857838953342959628
+
+Author ID: 456226577798135808
+
+6/25/2021, 2:26:57 PM | psychicanomaly
+
+fucc you
+
+Message ID: 857839260807200788
+
+Author ID: 794555351290478622
+
+Discord export
+
+Page 54--- Page 132 ---
+
+6/25/2021, 2:27:06 PM | Deleted User
+
+okie
+
+Message ID: 857839299826942002
+
+Author ID: 456226577798135808
+
+6/25/2021, 2:27:09 PM | Deleted User marriage included
+
+Message ID: 857839309405945916
+
+Author ID: 456226577798135808
+
+6/25/2021, 2:27:20 PM | psychicanomaly
+
+Hmph
+
+Message ID: 857839355522580490
+
+Author ID: 794555351290478622
+"""
+
 MIXED_FILE = """Macaulay Culkin Breaks His Silence: the star opens up about fame
 Directly: he said he never wanted this life
 Update: the interview aired last night
@@ -164,6 +217,13 @@ async def run() -> None:
     mixed = main._parse_conversation(MIXED_FILE)
     assert len(mixed) == 4 and {m["speaker"] for m in mixed} == {"preamble", "Amber", "B"}, mixed
     assert mixed[0]["text"].startswith("Macaulay"), mixed
+
+    discord_md = main._parse_conversation(DISCORD_MD)
+    assert [m["speaker"] for m in discord_md] == ["preamble", "Deleted User", "psychicanomaly", "Deleted User", "Deleted User", "psychicanomaly"], discord_md
+    assert discord_md[1]["text"] == "I usually do" and discord_md[1]["timestamp"] == "6/25/2021, 2:25:44 PM", discord_md
+    assert discord_md[2]["text"] == "fucc you", discord_md
+    assert discord_md[4]["text"] == "marriage included", discord_md
+    assert main._parse_ts(discord_md[1]["timestamp"]) is not None, discord_md
 
     start = datetime(2026, 1, 1, 10, 0)
     long_file = "\n".join(

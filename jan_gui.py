@@ -229,6 +229,14 @@ class AnalystApp:
             names = _list_transcripts()
             self._append("system", "Saved sessions: " + (", ".join(names) if names else "(none yet)"))
             return
+        if message == "/new":
+            self.entry.delete("1.0", "end")
+            if self.loop is None or self.session is None:
+                self._append("error", "Not connected yet — /new is not available.")
+                return
+            self._append("system", "Starting a fresh session — memory cleared. Load any file again before quoting it.")
+            asyncio.run_coroutine_threadsafe(self._new_session(), self.loop)
+            return
         if message.startswith("/save"):
             self.entry.delete("1.0", "end")
             self._on_save(message.split(maxsplit=1)[1].strip() if len(message.split(maxsplit=1)) > 1 else None)
@@ -255,6 +263,15 @@ class AnalystApp:
         self._paint_dot()
         self.status_label.configure(text=f"{SPIN_FRAMES[0]} thinking · 0s")
         asyncio.run_coroutine_threadsafe(self._turn(message), self.loop)
+
+    async def _new_session(self) -> None:
+        try:
+            await self.session.cancel()
+        except Exception:
+            pass
+        self.session = await self.agent.start_session()
+        self.transcript = []
+        self.turn_times = []
 
     def _on_save(self, name: str | None = None) -> None:
         if not self.transcript:

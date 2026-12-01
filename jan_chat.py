@@ -359,6 +359,7 @@ HELP_TEXT = """Commands:
   /themes            list colour themes
   /theme <name>      switch colours (midnight, amber, rose, forest, mono) — saved for next launch
   /history           short recap of everything said this session
+  /new               start a fresh chat (clears memory, keeps the window)
   /save <name>       save this chat so you can come back to it
   /sessions          list saved chats
   /load <name>       restore a saved chat, memory included
@@ -462,6 +463,13 @@ async def chat() -> None:
             break
         if message in {"/help", "/commands", "help", "?"}:
             print(HELP_TEXT)
+            continue
+        if message == "/new":
+            await session.cancel()
+            session = await agent.start_session()
+            transcript = []
+            turn_times.clear()
+            print(_paint("Fresh session started — memory cleared. Load any file again before quoting it.", THEME["ok"]))
             continue
         if message == "/themes":
             print("Available themes: " + ", ".join(sorted(THEMES)) + f" (current: {next(n for n, t in THEMES.items() if t == THEME)})")

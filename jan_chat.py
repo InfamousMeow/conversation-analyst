@@ -65,8 +65,13 @@ def _paint(text: str, color: str) -> str:
     return f"{color}{text}{RESET}" if color else text
 
 
+def _server_name() -> str:
+    base = os.environ.get("JAN_BASE_URL", "http://localhost:1337/v1")
+    return "Ollama local" if "11434" in base else "Jan local"
+
+
 def _banner(model: str) -> str:
-    lines = ["Conversation analyst \u00b7 Jan local", f"model: {model}"]
+    lines = [f"Conversation analyst \u00b7 {_server_name()}", f"model: {model}"]
     width = max(len(line) for line in lines) + 4
     top = "\u250c" + "\u2500" * width + "\u2510"
     body = "\n".join(f"\u2502  {line.ljust(width - 2)}\u2502" for line in lines)

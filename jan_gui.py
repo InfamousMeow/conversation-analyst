@@ -77,7 +77,7 @@ class AnalystApp:
         self.theme = _load_gui_theme()
         self.update_every = float(os.environ.get("GUI_UPDATE_SECONDS", "60"))
 
-        root.title("Conversation analyst — Jan local")
+        root.title(f"Conversation analyst — {jan_chat._server_name()}")
         root.geometry("760x640")
         root.minsize(560, 420)
         root.protocol("WM_DELETE_WINDOW", self._close)
@@ -135,8 +135,12 @@ class AnalystApp:
         t = self.theme
         self.root.configure(bg=t["bg"])
         for widget in self.root.winfo_children():
-            if isinstance(widget, (tk.Frame, tk.Label)):
+            if isinstance(widget, tk.Menu):
+                continue
+            if isinstance(widget, tk.Label):
                 widget.configure(bg=t["bg"], fg=t["fg"])
+            elif isinstance(widget, tk.Frame):
+                widget.configure(bg=t["bg"])
         self.dot.configure(bg=t["bg"])
         self.chat.configure(bg=t["entry_bg"], fg=t["fg"], insertbackground=t["fg"])
         self.chat.tag_configure("user", foreground=t["user"])

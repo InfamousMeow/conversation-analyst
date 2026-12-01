@@ -41,6 +41,15 @@ then either:
 
 Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 16384.
 
+## Local use with Ollama instead of Jan
+
+`ollama pull qwen2.5:7b-instruct-q4_K_M`, then run `start-agent-ollama.bat`
+(terminal) or `start-gui-ollama.bat` (window). The script starts the server
+with tuned settings (16k context, keep-alive, KV-cache quantisation) — if
+Ollama was already running, quit it from the system tray first so the
+settings take effect. Change `JAN_MODEL` in the script to match any model
+you have pulled (`ollama list`).
+
 ## Deploy (Mistral-managed)
 
 Push this repository to GitHub, then from the project directory:

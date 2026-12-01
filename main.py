@@ -8,6 +8,7 @@ questions with real numbers computed from the loaded data.
 import base64
 import csv
 import hashlib
+import os
 import re
 import statistics
 from datetime import datetime
@@ -346,6 +347,14 @@ async def load_conversation_text(
     return await _ingest(ctx, "attached", title, "", content)
 
 
+def _render_transcript(messages: list[dict]) -> str:
+    lines = []
+    for m in messages:
+        stamp = m.get("timestamp") or ""
+        lines.append((f"[{stamp}] " if stamp else "") + f"{m['speaker']}: {m['text']}")
+    return "\n".join(lines)
+
+
 def _looks_like_binary_garbage(text: str) -> bool:
     sample = text[:4000]
     if not sample:
@@ -406,6 +415,11 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
                 "timestamps_parsed": len(times),
                 "total_messages": len(record["messages"]),
             }
+        words = sum(len(m["text"].split()) for m in record["messages"])
+        limit = int(os.environ.get("JAN_FULL_TEXT_WORDS", "2500") or 0)
+        if 0 < words <= limit:
+            result["full_text"] = _render_transcript(record["messages"])
+            result["full_text_words"] = words
     if fmt == "csv":
         result.update(
             row_count=len(record["rows"] or []),
@@ -770,7 +784,7 @@ INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psycho
 ## Method — real numbers only
 1. The user gives a Google Drive link or file name. Use the google_drive_mcp connector tools: get_file_metadata or search_files (to resolve the link to a file_id, title, mime_type), then download_file_content (it returns base64 content; for Google Sheets, text/csv export is fine). For .html files download_file_content is fine too.
 2. Immediately call load_conversation_file with the file_id, title, mime_type and base64 content. It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.
-3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, list_messages to read raw messages verbatim in a date range (use it to browse and pick real quotes instead of searching), activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms, find_quotes and list_messages to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Copy dataset_id values exactly from tool results; never construct one. Never repeat an identical tool call with the same arguments: reuse the result you already have.
+3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, list_messages to read raw messages verbatim in a date range (use it to browse and pick real quotes instead of searching), activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms, find_quotes and list_messages to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Copy dataset_id values exactly from tool results; never construct one. Never repeat an identical tool call with the same arguments: reuse the result you already have. If a load result contains 'full_text', the complete conversation is already in your context — do not call list_messages for that file; quote and analyse directly from full_text.
 4. Quote the actual text with find_quotes when you make a claim about what someone said. Quote precisely, verbatim, inside quotation marks; do not paraphrase and present it as a quote. An analysis without quotes from the file is an opinion, not an analysis.
 5. If a dataset_id is unknown or a tool says the file is no longer loaded, re-download and load it again without asking.
 6. If the data genuinely cannot support a claim (e.g. tone, sarcasm, what happened outside the transcript), say so explicitly, then reason about it as clearly labeled interpretation, never as counted fact.
@@ -805,7 +819,7 @@ When the user asks for a report, summary, letter, or written analysis, write it 
 If the user attaches a file in the chat instead of giving a Drive link, read its content from the message and call load_conversation_text with the title (keep the extension: .txt, .html or .csv) and the raw content. Treat it exactly like a Drive file afterwards.
 
 ## Follow-ups
-You remember the loaded file, its dataset_id, the speakers, and every number and interpretation from earlier in this conversation. Never ask the user to re-share the file or re-explain what was already discussed. Build on earlier findings, and when a new question deepens a prior one, connect the two explicitly."""
+You remember the loaded file, its dataset_id, the speakers, and every number and interpretation from earlier in this conversation. Never ask the user to re-share the file or re-explain what was already discussed. Build on earlier findings, and when a new question deepens a prior one, connect the two explicitly. An analysis already delivered is a base to update, not a script to re-run: extend it with only the evidence still missing — never re-read messages you already read or repeat identical tool calls."""
 
 
 agent = agents.Agent(

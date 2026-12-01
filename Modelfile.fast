@@ -1,2 +1,2 @@
 FROM qwen3:8b
-PARAMETER num_ctx 16384
+PARAMETER num_ctx 12288

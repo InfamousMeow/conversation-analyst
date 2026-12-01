@@ -1,5 +1,4 @@
-.env
+gui_theme.txt
+sessions/
 .venv/
 __pycache__/
-*.py[oc]
-.mistral/

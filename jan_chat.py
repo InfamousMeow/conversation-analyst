@@ -12,6 +12,7 @@ Optional environment variables:
   JAN_CONTEXT_WINDOW context window of the loaded model in tokens (default 32768)
   JAN_THEME          interface colour theme: midnight, amber, rose, forest, mono
   JAN_HEARTBEAT_SECONDS seconds between 'still thinking' beats, 0 disables (default 20)
+  JAN_TURN_SECONDS    cancel a turn that has run this long with no result, 0 disables (default 600)
 """
 
 import asyncio
@@ -394,6 +395,7 @@ def _list_transcripts() -> list[str]:
 
 async def _run_turn(session, message: str, turn_times: list[float]):
     update_every = float(os.environ.get("JAN_UPDATE_SECONDS", "60"))
+    timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
     started = time.monotonic()
     run_task = asyncio.create_task(session.run(message, on_event=_on_event))
     next_update = started + update_every
@@ -407,6 +409,16 @@ async def _run_turn(session, message: str, turn_times: list[float]):
             _clear_spin()
             print(_stamp() + _paint(f"still working: {status}", THEME["dim"]), flush=True)
             next_update += update_every
+        if timeout > 0 and time.monotonic() - started >= timeout:
+            _clear_spin()
+            run_task.cancel()
+            try:
+                await run_task
+            except BaseException:
+                pass
+            turn_times.append(time.monotonic() - started)
+            print(_stamp() + _paint(f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try sending again; if it keeps happening, quit and restart this window.]", THEME["error"]), flush=True)
+            return None
     _clear_spin()
     try:
         state = run_task.result()
@@ -499,6 +511,8 @@ async def chat() -> None:
             print(_paint(f"Loaded {len(transcript)} turns from '{parts[1].strip()}'. Waking up with memory...", THEME["ok"]))
             _turn_stats.update(calls=0, errors=0, last=None)
             state = await _run_turn(session, restore_message, turn_times)
+            if state is None:
+                continue
             match state:
                 case agents.Completed(text=text):
                     reply = text or "(restored — say hi whenever you're ready)"
@@ -512,6 +526,8 @@ async def chat() -> None:
         transcript.append({"role": "user", "text": message})
         _turn_stats.update(calls=0, errors=0, last=None)
         state = await _run_turn(session, message, turn_times)
+        if state is None:
+            continue
         match state:
             case agents.Completed(text=text):
                 if text:

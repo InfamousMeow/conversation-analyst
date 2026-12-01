@@ -373,7 +373,16 @@ class AnalystApp:
             if record_user:
                 self.q.put(("chat", "user", message))
             run_task = asyncio.ensure_future(self.session.run(message, on_event=self._on_event))
-            state = await run_task
+            timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
+            if timeout > 0:
+                state = await asyncio.wait_for(run_task, timeout)
+            else:
+                state = await run_task
+        except asyncio.TimeoutError:
+            self.q.put(("state", "idle"))
+            self.q.put(("chat", "error", f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try again; if it keeps happening, restart this window.]")
+            )
+            return
         except Exception as error:
             self.q.put(("state", "idle"))
             self.q.put(("chat", "error", f"[Turn failed: {error}]"))

@@ -1,2 +1,1 @@
 FROM qwen2.5:7b-instruct-q4_K_M
-PARAMETER num_thread 4

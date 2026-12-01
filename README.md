@@ -54,8 +54,10 @@ with tuned settings (16k context, keep-alive, KV-cache quantisation) — if
 Ollama was already running, quit it from the system tray first so the
 settings take effect. Change `JAN_MODEL` in the script to match any model
 you have pulled (`ollama list`). The scripts also build a tuned copy
-(`qwen2.5-fast`, from `Modelfile.fast`) — currently identical to the base
-model, kept as a place to pin parameters after measuring, not folklore.
+(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 16384 context) and
+the agent appends Qwen3's `/no_think` soft switch automatically for Qwen3
+models, so replies skip the hidden thinking pass; set `JAN_PROMPT_SUFFIX`
+to override or empty it to allow thinking.
 
 ## Deploy (Mistral-managed)
 

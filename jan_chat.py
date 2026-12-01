@@ -285,9 +285,12 @@ async def build_agent() -> agents.Agent:
     model = os.environ.get("JAN_MODEL") or _choose_model(_list_models(base_url, api_key))
     context_window = int(os.environ.get("JAN_CONTEXT_WINDOW", "32768"))
     config = JanCompletionConfig(model=model, base_url=base_url, context_window=context_window)
+    suffix = os.environ.get("JAN_PROMPT_SUFFIX")
+    if suffix is None and "qwen3" in model.lower():
+        suffix = "\n/no_think"
     return agents.Agent(
         model=model,
-        instructions=LOCAL_INSTRUCTIONS,
+        instructions=LOCAL_INSTRUCTIONS + (suffix or ""),
         builtins=agents.Builtins.none(),
         tools=[
             main.load_conversation_file,

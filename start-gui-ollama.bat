@@ -4,7 +4,7 @@ cd /d "%~dp0"
 rem ---- Point the agent at Ollama instead of Jan ----
 set JAN_BASE_URL=http://localhost:11434/v1
 set JAN_API_KEY=ollama
-set JAN_MODEL=qwen2.5:7b-instruct-q4_K_M
+set JAN_MODEL=qwen3:8b
 set JAN_CONTEXT_WINDOW=16384
 
 rem ---- Ollama speed settings (only apply when THIS script starts the server) ----
@@ -17,12 +17,14 @@ rem ---- Start the Ollama server unless it is already running ----
 start "Ollama server" /min cmd /c "ollama serve"
 timeout /t 3 >nul
 
-rem ---- Build a tuned copy (fewer, faster threads) and prefer it ----
-ollama create qwen2.5-fast -f Modelfile.fast >nul 2>&1
+rem ---- Make sure the model is present, then build the tuned copy and prefer it ----
+echo Checking qwen3:8b (downloads ~5 GB the first time, instant after that)...
+ollama pull qwen3:8b
+ollama create qwen3-fast -f Modelfile.fast >nul 2>&1
 if not errorlevel 1 (
-  set JAN_MODEL=qwen2.5-fast
+  set JAN_MODEL=qwen3-fast
 ) else (
-  set JAN_MODEL=qwen2.5:7b-instruct-q4_K_M
+  set JAN_MODEL=qwen3:8b
 )
 
 uv run python jan_gui.py

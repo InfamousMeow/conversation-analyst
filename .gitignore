@@ -1,3 +1,6 @@
+.env
+
+# user-local files
 gui_theme.txt
 sessions/
 .venv/

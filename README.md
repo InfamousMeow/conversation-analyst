@@ -48,7 +48,10 @@ Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 16384.
 with tuned settings (16k context, keep-alive, KV-cache quantisation) — if
 Ollama was already running, quit it from the system tray first so the
 settings take effect. Change `JAN_MODEL` in the script to match any model
-you have pulled (`ollama list`).
+you have pulled (`ollama list`). The scripts also build a tuned copy
+(`qwen2.5-fast`, from `Modelfile.fast`) that limits the model to the fast
+core count — hybrid Intel chips run llama.cpp faster on 4 good threads than
+on all 16.
 
 ## Deploy (Mistral-managed)
 

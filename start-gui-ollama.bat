@@ -17,5 +17,13 @@ rem ---- Start the Ollama server unless it is already running ----
 start "Ollama server" /min cmd /c "ollama serve"
 timeout /t 3 >nul
 
+rem ---- Build a tuned copy (fewer, faster threads) and prefer it ----
+ollama create qwen2.5-fast -f Modelfile.fast >nul 2>&1
+if not errorlevel 1 (
+  set JAN_MODEL=qwen2.5-fast
+) else (
+  set JAN_MODEL=qwen2.5:7b-instruct-q4_K_M
+)
+
 uv run python jan_gui.py
 pause

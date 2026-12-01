@@ -304,10 +304,14 @@ def _get(session_id: str, dataset_id: str) -> dict:
     record = STORE.get((session_id, dataset_id))
     if record is None:
         known = sorted({d for s, d in STORE if s == session_id})
-        hint = f" The correct dataset_id for this session is: {', '.join(known)}. Use it exactly." if known else ""
+        if len(known) == 1:
+            return STORE[(session_id, known[0])]
+        if known:
+            hint = f" Redo the call with the correct dataset_id: {', '.join(known)}."
+        else:
+            hint = " No file is loaded in this session yet; call load_conversation_path (or load_conversation_text) first, then retry."
         raise agents.ToolError(
-            f"Unknown dataset_id '{dataset_id}' for this session. The file is no longer loaded; "
-            f"download it from Google Drive again and call load_conversation_file.{hint}"
+            f"Unknown dataset_id '{dataset_id}' for this session.{hint}"
         )
     return record
 

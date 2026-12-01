@@ -21,6 +21,11 @@ lenses — with every number computed by fixed deterministic tools from your dat
 - Writes reports back to Google Drive with the connector's `create_file`.
 - Dedicated power-and-influence examinations: how a powerful party shapes
   another's beliefs, choices, and sense of what is normal.
+- Task discipline for the local edition: multi-part requests are completed in
+  one turn, every work reply ends with a `TASK CHECK: DONE/PARTIAL/BLOCKED`
+  line, interpretations are preceded by a short visible `REASONING:` block,
+  and failed turns trigger one automatic self-correction pass (disable with
+  `JAN_AUTO_RECOVER=0`).
 
 ## Local use
 

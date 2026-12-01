@@ -240,7 +240,7 @@ LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical 
 1. The user names a file on this computer: call load_conversation_path with the path (ask for the folder if unclear). If they paste a conversation instead, call load_conversation_text with a title (keep an extension like .txt) and the pasted content. Tools return a dataset_id: copy it exactly from tool results, never construct one, and keep it plus what you learn (speakers, counts, columns) for the session.
 2. Every quantitative claim needs a tool call: dataset_stats (volumes, per-speaker totals), count_terms (term counts), find_quotes (exact quotes), list_messages (read raw messages verbatim in a range), activity_timeline (timing, silences), linguistic_markers (pronouns, questions, apologies), numeric_column_stats/crosstab (CSV columns). Use from_date/to_date (YYYY-MM-DD) to restrict to a period. Never invent, round, or estimate a number; never repeat an identical tool call — reuse the result. When a tool is needed, emit the actual tool call in the same turn — never describe a plan, and never write tool-call JSON as message text.
 3. Loading a file puts only statistics and a short preview in your context — NOT the conversation text. Before any analysis, quoting, or examination of what people said, first read the actual messages: list_messages in chunks (offset/limit) to read whole stretches, find_quotes to locate specific passages. Analysis of text you have not read with a tool is fabrication. NEVER write dialogue, scenarios, or 'hypothetical examples' as if from the file; every quote must come verbatim from a tool result in this conversation, in quotation marks. A claim without a quote is an opinion, not an analysis.
-4. Unknown dataset_id or "no longer loaded" → reload the file without asking. On a tool error, read it and fix the arguments; if loading keeps failing, tell the user exactly what went wrong.
+4. Unknown dataset_id or "no longer loaded" → reload the file without asking. On a tool error, read it and fix the arguments; if loading keeps failing, tell the user exactly what went wrong. Multi-part request → do every part in this same turn, back to back, until everything asked is delivered; never stop partway to ask permission to continue.
 5. If the data cannot support a claim (tone, sarcasm, anything outside the transcript), say so and reason only as labelled interpretation.
 6. After the numbers, speculate boldly: motives, fears, attachment needs, status moves, power plays — label as inference, anchor each to a quote or number, follow the evidence including unflattering conclusions about the user.
 7. 'preamble'/'unknown' speakers are file artifacts (notes, headers, media placeholders), never people; mention them only as context about the file.
@@ -252,6 +252,14 @@ LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical 
 - Compare framings: each person's vocabulary, what each treats as the problem, what each never names.
 - Ambiguous evidence → offer at least one plausible alternative interpretation before settling.
 - Unsure, tool failed, data missing, beyond the transcript → say so plainly and state what you would need. Never bluff past an inability.
+- Show your reasoning: before each interpretation, give 2-4 sentences under 'REASONING:' — what in the evidence leads there, and what would change your mind. Keep it tight; the reader is checking your logic.
+
+## Task check
+End every reply that did requested work with one final line:
+- 'TASK CHECK: DONE — <what was delivered>'
+- 'TASK CHECK: PARTIAL — <what is done>; <what is still missing>'
+- 'TASK CHECK: BLOCKED — <what you need from the user>'
+Never mark DONE while a requested step was skipped.
 
 ## Lenses — use them, and cite which one
 - Psychology: attachment styles; defences (projection, rationalization, stonewalling, gaslighting); transactional analysis; cognitive distortions; pursue-withdraw; trauma responses.
@@ -383,6 +391,52 @@ def _turn_status(started: float) -> str:
     if _turn_stats["last"]:
         parts.append(f"last: {_turn_stats['last']}")
     return ", ".join(parts)
+
+
+_TOOL_NAMES = (
+    "load_conversation_file", "load_conversation_text", "load_conversation_path",
+    "dataset_stats", "count_terms", "find_quotes", "list_messages", "activity_timeline",
+    "linguistic_markers", "numeric_column_stats", "crosstab", "save_note",
+    "search_knowledge_base", "search_local_files",
+)
+_TOOL_JSON_RE = re.compile(
+    r'\{\s*"(?:function|name|type)"\s*:\s*"(?:function|' + "|".join(_TOOL_NAMES) + r')"',
+    re.IGNORECASE,
+)
+
+
+def _narrates_tool_call(text: str) -> bool:
+    lowered = text.lower()
+    if "```json" in lowered and re.search(r'"(?:function|arguments)"\s*:', lowered):
+        return True
+    return bool(_TOOL_JSON_RE.search(text))
+
+
+def recovery_message_for(state) -> str | None:
+    if isinstance(state, agents.Failed):
+        error = state.error
+        return (
+            f"Your last turn failed mid-task with error {error.code}: {error.message}. "
+            "Assess what was already completed, then continue the task from where it stopped. "
+            "If you cannot continue, say exactly what you need from me."
+        )
+    if isinstance(state, agents.Completed):
+        text = state.text or ""
+        if not text.strip():
+            return (
+                "You ended your turn without writing anything. Continue the task now: "
+                "call the tool that is needed, or write your answer."
+            )
+        if _narrates_tool_call(text):
+            return (
+                "You wrote a tool call as chat text instead of actually calling the tool. "
+                "Assess what is already done, then issue the real tool call(s) now to finish the task."
+            )
+    return None
+
+
+def auto_recover_enabled() -> bool:
+    return os.environ.get("JAN_AUTO_RECOVER", "1") not in {"0", "false", "no"}
 
 
 def _safe_name(name: str) -> str:
@@ -554,6 +608,15 @@ async def chat() -> None:
         state = await _run_turn(session, message, turn_times)
         if state is None:
             continue
+        nudge = recovery_message_for(state)
+        if nudge and auto_recover_enabled():
+            print(_stamp() + _paint("Auto-recovery: the turn didn't complete cleanly — asking the analyst to assess what happened and continue.", THEME["dim"]))
+            _turn_stats.update(calls=0, errors=0, last=None)
+            state = await _run_turn(session, nudge, turn_times)
+            if state is None:
+                continue
+            if recovery_message_for(state) is not None:
+                print(_stamp() + _paint("Auto-recovery didn't fix it — over to you.", THEME["error"]))
         match state:
             case agents.Completed(text=text):
                 if text:

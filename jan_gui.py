@@ -385,29 +385,45 @@ class AnalystApp:
             shown = " ".join(str(shown).split())[:200]
             self.q.put(("chat", "error" if result.is_error else "tool", f"← {shown}"))
 
-    async def _turn(self, message: str, record_user: bool = True) -> None:
+    async def _attempt(self, message: str):
         try:
-            if record_user:
-                self.q.put(("chat", "user", message))
             run_task = asyncio.ensure_future(self.session.run(message, on_event=self._on_event))
             timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
             if timeout > 0:
                 state = await asyncio.wait_for(run_task, timeout)
             else:
                 state = await run_task
+            return state
         except asyncio.TimeoutError:
             self.q.put(("state", "idle"))
             self.q.put(("chat", "error", f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try again; if it keeps happening, restart this window.]")
             )
-            return
+            return None
         except Exception as error:
             self.q.put(("state", "idle"))
             self.q.put(("chat", "error", f"[Turn failed: {error}]"))
-            return
+            return None
         finally:
             if self.turn_started is not None:
                 self.turn_times.append(time.monotonic() - self.turn_started)
                 self.turn_started = None
+
+    async def _turn(self, message: str, record_user: bool = True) -> None:
+        if record_user:
+            self.q.put(("chat", "user", message))
+        state = await self._attempt(message)
+        if state is None:
+            return
+        nudge = jan_chat.recovery_message_for(state)
+        if nudge and jan_chat.auto_recover_enabled():
+            self.q.put(("chat", "system", "↻ Auto-recovery: the turn didn't complete cleanly — asking the analyst to assess what happened and continue."))
+            _turn_stats.update(calls=0, errors=0, last=None)
+            self.turn_started = time.monotonic()
+            state = await self._attempt(nudge)
+            if state is None:
+                return
+            if jan_chat.recovery_message_for(state) is not None:
+                self.q.put(("chat", "system", "↻ Auto-recovery didn't fix it — over to you."))
         match state:
             case jan_chat.agents.Completed(text=text):
                 if text:

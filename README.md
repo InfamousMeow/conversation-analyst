@@ -59,6 +59,21 @@ the agent appends Qwen3's `/no_think` soft switch automatically for Qwen3
 models, so replies skip the hidden thinking pass; set `JAN_PROMPT_SUFFIX`
 to override or empty it to allow thinking.
 
+## The window (jan_gui.py)
+
+The GUI is a calm editorial layout: the conversation fills the centre with a
+"You ·" / "Analyst ·" header above every message, and a reading panel on the
+right holds three cards — "What I noticed" (Observation: lines), "Possible
+interpretations" (Inference: lines) and "Other explanations" (Alternative:
+lines). Click an interpretation to expand the exact quoted wording that
+prompted it. A small red panda sits above the cards: asleep while connecting,
+alert while listening, tail swaying while thinking, ears flat when something
+went wrong. The default theme is deep plum with lavender panels, warm cream
+chat and a muted coral accent; the Theme menu also has orchid, midnight and
+paper. Font size defaults to 11 — set `GUI_FONT_SIZE` (e.g. to 13) in the
+bat script before launching for larger text, and `GUI_UPDATE_SECONDS` for
+the "still working" interval.
+
 ## Deploy (Mistral-managed)
 
 Push this repository to GitHub, then from the project directory:

@@ -1,20 +1,24 @@
-"""Windowed edition of the conversation analyst, powered by a local Jan server.
+"""Windowed edition of the conversation analyst, powered by a local model server.
 
-Same brain as jan_chat.py (same tools, same persona), but in a small window:
-chat history with timestamps, a message box, a send button, and a live status
-indicator. The model still runs on your PC via Jan's local API server — nothing
-leaves your machine.
+Same brain as jan_chat.py (same tools, same persona), but in a calm editorial
+window: the conversation in the centre, a reading panel on the right with
+cards for "What I noticed", "Possible interpretations" and "Other
+explanations" (each interpretation expands to show the wording that prompted
+it), and a small red panda whose pose tells you what the analyst is doing.
+The model still runs on your PC — nothing leaves your machine.
 
 Run:  start-gui.bat   (or:  uv run python jan_gui.py)
 Optional environment variables: same as jan_chat.py (JAN_MODEL, JAN_BASE_URL,
 JAN_API_KEY, JAN_CONTEXT_WINDOW), plus GUI_UPDATE_SECONDS (default 60) for the
-"still working" line interval.
+"still working" line interval and GUI_FONT_SIZE (default 11).
 """
 
 import asyncio
 import json
+import math
 import os
 import queue
+import re
 import threading
 import time
 import tkinter as tk
@@ -25,38 +29,84 @@ import jan_chat
 from jan_chat import HELP_TEXT, SPIN_FRAMES, SESSIONS_DIR, _eta_text, _list_transcripts, _load_transcript, _save_transcript, _turn_stats
 
 GUI_THEMES = {
+    "plum": {
+        "bg": "#2e1f38", "fg": "#f4eef9", "accent": "#d98166", "user": "#e8a58f",
+        "system": "#a493b8", "tool": "#c3b2d6", "error": "#e58f8f", "ok": "#a9d8b4",
+        "chat_bg": "#f7f1e6", "chat_fg": "#3a2f33", "panel_bg": "#e9e1f2",
+        "panel_fg": "#4a3b52", "card_bg": "#fbf7ef", "card_fg": "#3a2f33",
+        "shadow": "#c9bbd8", "entry_bg": "#fbf7ef", "entry_fg": "#3a2f33",
+        "send_bg": "#d98166", "send_fg": "#ffffff", "border": "#d8cbe6",
+    },
     "orchid": {
         "bg": "#241a2e", "fg": "#f2e9fa", "accent": "#e58ad8", "user": "#f7a8d8",
         "system": "#9d8fae", "tool": "#b9a6d4", "error": "#ff8f8f", "ok": "#a7e8bd",
-        "entry_bg": "#2f2240", "entry_fg": "#f2e9fa", "send_bg": "#7c3aad", "send_fg": "#ffffff",
+        "chat_bg": "#2f2240", "chat_fg": "#f2e9fa", "panel_bg": "#2a1e38",
+        "panel_fg": "#d9ccec", "card_bg": "#33254a", "card_fg": "#f2e9fa",
+        "shadow": "#1a1226", "entry_bg": "#33254a", "entry_fg": "#f2e9fa",
+        "send_bg": "#7c3aad", "send_fg": "#ffffff", "border": "#4a3a63",
     },
     "midnight": {
         "bg": "#10141f", "fg": "#e6ecf5", "accent": "#6fd3ff", "user": "#8fd0ff",
         "system": "#7d8aa0", "tool": "#9fb3cc", "error": "#ff8f8f", "ok": "#9fe8b8",
-        "entry_bg": "#1a2130", "entry_fg": "#e6ecf5", "send_bg": "#2a6f97", "send_fg": "#ffffff",
+        "chat_bg": "#1a2130", "chat_fg": "#e6ecf5", "panel_bg": "#161c2a",
+        "panel_fg": "#c6d2e4", "card_bg": "#1e2637", "card_fg": "#e6ecf5",
+        "shadow": "#0a0d15", "entry_bg": "#1e2637", "entry_fg": "#e6ecf5",
+        "send_bg": "#2a6f97", "send_fg": "#ffffff", "border": "#2c3850",
     },
     "paper": {
-        "bg": "#faf5f0", "fg": "#33302e", "accent": "#a3479a", "user": "#8a2d7e",
+        "bg": "#f2ece3", "fg": "#33302e", "accent": "#c96f4a", "user": "#8a2d7e",
         "system": "#948e88", "tool": "#7a746e", "error": "#b3261e", "ok": "#1b7a43",
-        "entry_bg": "#ffffff", "entry_fg": "#33302e", "send_bg": "#a3479a", "send_fg": "#ffffff",
+        "chat_bg": "#faf6ef", "chat_fg": "#33302e", "panel_bg": "#e9e2d6",
+        "panel_fg": "#4a443f", "card_bg": "#fffdf8", "card_fg": "#33302e",
+        "shadow": "#d9d0c2", "entry_bg": "#fffdf8", "entry_fg": "#33302e",
+        "send_bg": "#c96f4a", "send_fg": "#ffffff", "border": "#d8cfc0",
     },
 }
 _THEME_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui_theme.txt")
 
-STATUS_COLORS = {"idle": "#7ddf8f", "thinking": "#ffd479", "connecting": "#ffd479", "error": "#ff8f8f"}
+STATUS_PANDA = {
+    "connecting": "waking up…",
+    "thinking": "deep in thought",
+    "idle": "listening",
+    "error": "startled — see the message",
+}
+
+PANDA_RUST = "#b85c38"
+PANDA_DARK = "#7d3f22"
+PANDA_CREAM = "#f3e3cf"
+PANDA_MASK = "#38251d"
 
 
-def _load_gui_theme() -> dict:
-    name = ""
-    if os.path.isfile(_THEME_FILE):
-        with open(_THEME_FILE, encoding="utf-8") as handle:
-            name = handle.read().strip().lower()
-    return GUI_THEMES.get(name, GUI_THEMES["orchid"])
+def _strip_md(line: str) -> str:
+    line = line.replace("**", "").replace("`", "").replace("*", "")
+    return line.lstrip("-• ").strip()
 
 
-def _save_gui_theme(name: str) -> None:
-    with open(_THEME_FILE, "w", encoding="utf-8") as handle:
-        handle.write(name)
+def _first_quote(line: str) -> str | None:
+    match = re.search(r'"([^"]{8,240})"', line)
+    return match.group(1) if match else None
+
+
+def _extract_cards(text: str) -> tuple[list[str], list[tuple[str, str | None]], list[tuple[str, str | None]]]:
+    noticed: list[str] = []
+    interpretations: list[tuple[str, str | None]] = []
+    alternatives: list[tuple[str, str | None]] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        low = line.lower()
+        if low.startswith("observation:"):
+            body = _strip_md(line.split(":", 1)[1])
+            if body:
+                noticed.append(body)
+        elif low.startswith("inference"):
+            body = _strip_md(line.split(":", 1)[1]) if ":" in line else _strip_md(line)
+            if body:
+                interpretations.append((body, _first_quote(line)))
+        elif low.startswith("alternative"):
+            body = _strip_md(line.split(":", 1)[1]) if ":" in line else _strip_md(line)
+            if body:
+                alternatives.append((body, _first_quote(line)))
+    return noticed, interpretations, alternatives
 
 
 class AnalystApp:
@@ -76,14 +126,23 @@ class AnalystApp:
         self.frame = 0
         self.theme = _load_gui_theme()
         self.update_every = float(os.environ.get("GUI_UPDATE_SECONDS", "60"))
+        self.font_size = int(os.environ.get("GUI_FONT_SIZE", "11"))
+        self.font_body = ("Segoe UI", self.font_size)
+        self.font_bold = ("Segoe UI", self.font_size, "bold")
+        self.font_small = ("Segoe UI", max(8, self.font_size - 2))
+        self.font_title = ("Segoe UI", max(9, self.font_size - 1), "bold")
+        self.font_quote = ("Segoe UI", max(8, self.font_size - 2), "italic")
+        self.card_rows: list[list] = []
+        self.panda_phase = 0
 
         root.title(f"Conversation analyst — {jan_chat._server_name()}")
-        root.geometry("760x640")
-        root.minsize(560, 420)
+        root.geometry("1180x720")
+        root.minsize(920, 540)
         root.protocol("WM_DELETE_WINDOW", self._close)
         self._build_menu()
         self._build_widgets()
         self._apply_theme()
+        self._set_panda_pose("connecting")
 
         threading.Thread(target=self._worker, daemon=True).start()
         root.after(80, self._drain)
@@ -97,63 +156,230 @@ class AnalystApp:
         menu.add_cascade(label="Theme", menu=theme_menu)
         self.root.config(menu=menu)
 
+    # ---- layout ---------------------------------------------------------
+
     def _build_widgets(self) -> None:
-        header = tk.Frame(self.root)
-        header.pack(fill="x", padx=8, pady=(8, 2))
+        body = tk.Frame(self.root)
+        body.pack(fill="both", expand=True, padx=12, pady=10)
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=0)
+        body.rowconfigure(0, weight=1)
+
+        centre = tk.Frame(body)
+        centre.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        centre.rowconfigure(1, weight=1)
+        centre.columnconfigure(0, weight=1)
+
+        header = tk.Frame(centre)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         self.dot = tk.Canvas(header, width=12, height=12, highlightthickness=0)
-        self.dot.pack(side="left", padx=(2, 6), pady=4)
-        self.status_label = tk.Label(header, text="connecting to Jan...", anchor="w")
+        self.dot.pack(side="left", padx=(2, 8), pady=4)
+        self.status_label = tk.Label(header, text="waking up…", anchor="w", font=self.font_small)
         self.status_label.pack(side="left")
-        self.model_label = tk.Label(header, text="", anchor="e")
+        self.model_label = tk.Label(header, text="", anchor="e", font=self.font_small)
         self.model_label.pack(side="right")
 
-        self.chat = ScrolledText(self.root, wrap="word", state="disabled", padx=10, pady=8)
-        self.chat.pack(fill="both", expand=True, padx=8, pady=4)
-        for tag in ("user", "assistant", "system", "tool", "error", "ok", "stamp"):
+        self.chat = ScrolledText(centre, wrap="word", state="disabled", padx=16, pady=12, relief="flat", font=self.font_body)
+        self.chat.grid(row=1, column=0, sticky="nsew")
+        for tag in ("user", "assistant", "system", "tool", "error", "ok", "stamp", "sender_user", "sender_analyst"):
             self.chat.tag_configure(tag)
+        self.chat.tag_configure("sender_user", spacing1=10, spacing3=2)
+        self.chat.tag_configure("sender_analyst", spacing1=10, spacing3=2)
 
-        input_frame = tk.Frame(self.root)
-        input_frame.pack(fill="x", padx=8, pady=(2, 8))
-        self.entry = tk.Text(input_frame, height=3, wrap="word", font=("Segoe UI", 10))
-        self.entry.pack(side="left", fill="both", expand=True)
+        input_frame = tk.Frame(centre)
+        input_frame.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        input_frame.columnconfigure(0, weight=1)
+        self.entry = tk.Text(input_frame, height=4, wrap="word", relief="flat", padx=10, pady=8, font=self.font_body)
+        self.entry.grid(row=0, column=0, sticky="ew")
         self.entry.bind("<Return>", self._on_return)
         self.entry.bind("<Shift-Return>", lambda event: None)
+
         buttons = tk.Frame(input_frame)
-        buttons.pack(side="right", fill="y", padx=(6, 0))
-        self.send_button = tk.Button(buttons, text="Send", width=10, command=self._send)
+        buttons.grid(row=0, column=1, sticky="ns", padx=(10, 0))
+        self.send_button = tk.Button(buttons, text="Send", width=11, relief="flat", cursor="hand2", command=self._send)
         self.send_button.pack(fill="x")
-        self.save_button = tk.Button(buttons, text="Save chat", width=10, command=self._on_save)
-        self.save_button.pack(fill="y", pady=(4, 0))
-        self.hint = tk.Label(
-            self.root,
-            text="Enter sends · Shift+Enter for a new line · /help for commands and examples",
-            anchor="w",
-        )
-        self.hint.pack(fill="x", padx=10, pady=(0, 6))
+        self.save_button = tk.Button(buttons, text="Save chat", width=11, relief="flat", cursor="hand2", command=self._on_save)
+        self.save_button.pack(fill="x", pady=(6, 0))
+
+        self.hint = tk.Label(centre, text="Enter sends · Shift+Enter for a new line · /help for commands and examples", anchor="w", font=self.font_small)
+        self.hint.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+
+        self.panel = tk.Frame(body, width=320)
+        self.panel.grid(row=0, column=1, sticky="nsew")
+        self.panel.grid_propagate(False)
+        self.panel.columnconfigure(0, weight=1)
+
+        self.panda_canvas = tk.Canvas(self.panel, width=180, height=130, highlightthickness=0, bd=0)
+        self.panda_canvas.grid(row=0, column=0, pady=(2, 0))
+        self.panda_label = tk.Label(self.panel, text=STATUS_PANDA["connecting"], anchor="center", font=self.font_small)
+        self.panda_label.grid(row=1, column=0, sticky="ew")
+
+        self.cards_holder = tk.Frame(self.panel)
+        self.cards_holder.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
+        self.cards_holder.rowconfigure(2, weight=1)
+
+        self.card_frames: list[tuple[tk.Frame, tk.Frame, tk.Label]] = []
+        for row, title in enumerate(("What I noticed", "Possible interpretations", "Other explanations")):
+            self.card_frames.append(self._make_card(title, row))
+        self.card_notice, self.card_interp, self.card_alt = (frame[2] for frame in self.card_frames)
+        self._fill_card(self.card_notice, ["Nothing yet — the analyst adds observations here as it reads."], None)
+        self._fill_card(self.card_interp, ["Interpretations appear here once the analyst makes them, with confidence labels."], None)
+        self._fill_card(self.card_alt, ["When the evidence is ambiguous, rival readings land here."], None)
+
+    def _make_card(self, title: str, row: int) -> tuple[tk.Frame, tk.Frame, tk.Label]:
+        shadow = tk.Frame(self.cards_holder)
+        shadow.grid(row=row, column=0, sticky="ew", padx=(0, 3), pady=(0, 3))
+        box = tk.Frame(shadow)
+        box.pack(fill="both", expand=True, padx=(0, 3), pady=(0, 3))
+        title_label = tk.Label(box, text=title, anchor="w", font=self.font_title)
+        title_label.pack(fill="x", padx=12, pady=(10, 4))
+        content = tk.Frame(box)
+        content.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        content.columnconfigure(0, weight=1)
+        return box, title_label, content
+
+    def _clear_card(self, content: tk.Frame) -> None:
+        for child in content.winfo_children():
+            child.destroy()
+
+    def _fill_card(self, content: tk.Frame, bodies: list, quotes: dict | None = None) -> None:
+        self._clear_card(content)
+        quotes = quotes or {}
+        if not bodies:
+            label = tk.Label(content, text="—", anchor="w", font=self.font_small)
+            label.grid(row=0, column=0, sticky="ew")
+            return
+        for index, body in enumerate(bodies):
+            text = body if isinstance(body, str) else body[0]
+            row = tk.Frame(content)
+            row.grid(row=index, column=0, sticky="ew", pady=2)
+            row.columnconfigure(0, weight=1)
+            label = tk.Label(row, text=f"· {text}", anchor="w", wraplength=240, justify="left", cursor="hand2", font=self.font_small)
+            label.grid(row=0, column=0, sticky="ew")
+            quote = quotes.get(index)
+            if quote:
+                detail = tk.Label(row, text=f'    “{quote}”', anchor="w", wraplength=230, justify="left", font=self.font_quote)
+                detail.grid(row=1, column=0, sticky="ew", padx=(10, 0))
+
+                def toggle(event, detail=detail):
+                    if detail.winfo_viewable():
+                        detail.grid_remove()
+                    else:
+                        detail.grid()
+
+                label.bind("<Button-1>", toggle)
+                detail.grid_remove()
+        if len(bodies) > 4:
+            note = tk.Label(content, text=f"  …and {len(bodies) - 4} more in the chat", anchor="w", font=self.font_small)
+            note.grid(row=len(bodies), column=0, sticky="ew")
+
+    def _update_cards(self, text: str) -> None:
+        noticed, interpretations, alternatives = _extract_cards(text)
+        quotes_i = {i: q for i, (_, q) in enumerate(interpretations) if q}
+        quotes_a = {i: q for i, (_, q) in enumerate(alternatives) if q}
+        self._fill_card(self.card_notice, noticed[:6], None)
+        self._fill_card(self.card_interp, [b for b, _ in interpretations][:6], quotes_i)
+        self._fill_card(self.card_alt, [b for b, _ in alternatives][:6], quotes_a)
+
+    # ---- red panda ------------------------------------------------------
+
+    def _set_panda_pose(self, state: str) -> None:
+        self.panda_state = state
+        self.panda_label.configure(text=STATUS_PANDA.get(state, ""))
+        self._draw_panda()
+
+    def _draw_panda(self) -> None:
+        canvas = self.panda_canvas
+        canvas.delete("all")
+        pose = self.panda_state if self.panda_state in {"thinking", "idle", "connecting", "error"} else "idle"
+        sway = math.sin(self.panda_phase / 2.1) * 5 if pose == "thinking" else 0
+        cx, base = 90, 104
+        asleep = pose in {"connecting", "error"}
+        body_y = base - (6 if asleep else 16)
+
+        canvas.create_oval(cx - 34, body_y - 22, cx + 34, body_y + 20, fill=PANDA_RUST, outline="")
+        canvas.create_oval(cx - 20, base - 8, cx + 20, base + 2, fill=PANDA_DARK, outline="")
+        head_y = body_y - 26
+        canvas.create_oval(cx - 20, head_y - 16, cx + 20, head_y + 12, fill=PANDA_RUST, outline="")
+        ear_tilt = 0 if pose != "error" else 6
+        canvas.create_polygon(cx - 18, head_y - 10, cx - 10 - ear_tilt, head_y - 22 - ear_tilt, cx - 6, head_y - 11, fill=PANDA_RUST, outline="")
+        canvas.create_polygon(cx + 18, head_y - 10, cx + 10 + ear_tilt, head_y - 22 - ear_tilt, cx + 6, head_y - 11, fill=PANDA_RUST, outline="")
+        canvas.create_oval(cx - 14, head_y - 2, cx - 2, head_y + 8, fill=PANDA_CREAM, outline="")
+        canvas.create_oval(cx + 2, head_y - 2, cx + 14, head_y + 8, fill=PANDA_CREAM, outline="")
+        canvas.create_oval(cx - 9, head_y - 1, cx + 9, head_y + 6, fill=PANDA_MASK, outline="")
+        if asleep:
+            canvas.create_line(cx - 6, head_y + 1, cx - 2, head_y + 3, fill=PANDA_CREAM, width=2)
+            canvas.create_line(cx + 2, head_y + 3, cx + 6, head_y + 1, fill=PANDA_CREAM, width=2)
+        else:
+            canvas.create_oval(cx - 5, head_y + 0, cx - 2, head_y + 3, fill=PANDA_CREAM, outline="")
+            canvas.create_oval(cx + 2, head_y + 0, cx + 5, head_y + 3, fill=PANDA_CREAM, outline="")
+        canvas.create_oval(cx - 2, head_y + 4, cx + 2, head_y + 6, fill=PANDA_MASK, outline="")
+
+        tail_x = cx + 34
+        for index in range(4):
+            x0 = tail_x + index * 7
+            y0 = body_y + 4 + sway * index * 0.6
+            colour = PANDA_RUST if index % 2 == 0 else PANDA_CREAM
+            canvas.create_oval(x0, y0 - 6 - sway * 0.4, x0 + 9, y0 + 6 + sway * 0.4, fill=colour, outline="")
+
+    def _animate_panda(self) -> None:
+        if self.state == "thinking":
+            self.panda_phase += 1
+            self._draw_panda()
+        self.root.after(600, self._animate_panda)
+
+    # ---- theming --------------------------------------------------------
 
     def _apply_theme(self) -> None:
         t = self.theme
         self.root.configure(bg=t["bg"])
-        for widget in self.root.winfo_children():
-            if isinstance(widget, tk.Menu):
-                continue
-            if isinstance(widget, tk.Label):
-                widget.configure(bg=t["bg"], fg=t["fg"])
-            elif isinstance(widget, tk.Frame):
-                widget.configure(bg=t["bg"])
+        header = self.status_label.master
+        input_frame = self.entry.master
+        buttons = self.send_button.master
+        centre = self.chat.master
+        for frame in (header, input_frame, buttons, centre):
+            frame.configure(bg=t["bg"])
+        for label in (self.status_label, self.model_label, self.hint):
+            label.configure(bg=t["bg"], fg=t["fg"])
         self.dot.configure(bg=t["bg"])
-        self.chat.configure(bg=t["entry_bg"], fg=t["fg"], insertbackground=t["fg"])
+        self.chat.configure(bg=t["chat_bg"], fg=t["chat_fg"], insertbackground=t["chat_fg"])
         self.chat.tag_configure("user", foreground=t["user"])
-        self.chat.tag_configure("assistant", foreground=t["fg"])
+        self.chat.tag_configure("assistant", foreground=t["chat_fg"])
         self.chat.tag_configure("system", foreground=t["system"])
         self.chat.tag_configure("tool", foreground=t["tool"])
         self.chat.tag_configure("error", foreground=t["error"])
         self.chat.tag_configure("ok", foreground=t["ok"])
         self.chat.tag_configure("stamp", foreground=t["system"])
+        self.chat.tag_configure("sender_user", foreground=t["user"], font=self.font_bold)
+        self.chat.tag_configure("sender_analyst", foreground=t["accent"], font=self.font_bold)
         self.entry.configure(bg=t["entry_bg"], fg=t["entry_fg"], insertbackground=t["entry_fg"])
-        self.send_button.configure(bg=t["send_bg"], fg=t["send_fg"], activebackground=t["accent"], activeforeground=t["bg"])
-        self.save_button.configure(bg=t["send_bg"], fg=t["send_fg"], activebackground=t["accent"], activeforeground=t["bg"])
+        for button in (self.send_button, self.save_button):
+            button.configure(bg=t["send_bg"], fg=t["send_fg"], activebackground=t["accent"], activeforeground=t["send_fg"])
+        self.panel.configure(bg=t["panel_bg"])
+        self.panda_canvas.configure(bg=t["panel_bg"])
+        self.panda_label.configure(bg=t["panel_bg"], fg=t["panel_fg"])
+        self.cards_holder.configure(bg=t["panel_bg"])
+        for box, title_label, content in self.card_frames:
+            box.master.configure(bg=t["shadow"])
+            box.configure(bg=t["card_bg"])
+            title_label.configure(bg=t["card_bg"], fg=t["panel_fg"])
+            content.configure(bg=t["card_bg"])
+            self._recolor_card_contents(content)
+        self._draw_panda()
         self._paint_dot()
+
+    def _recolor_card_contents(self, content: tk.Frame) -> None:
+        t = self.theme
+        content.configure(bg=t["card_bg"])
+        for child in content.winfo_children():
+            child.configure(bg=t["card_bg"])
+            for sub in child.winfo_children():
+                if isinstance(sub, tk.Label):
+                    sub.configure(bg=t["card_bg"], fg=t["card_fg"])
+                elif isinstance(sub, tk.Frame):
+                    sub.configure(bg=t["card_bg"])
+                    for lbl in sub.winfo_children():
+                        lbl.configure(bg=t["card_bg"], fg=t["card_fg"])
 
     def _set_theme(self, name: str) -> None:
         self.theme = GUI_THEMES[name]
@@ -162,17 +388,27 @@ class AnalystApp:
 
     def _paint_dot(self) -> None:
         self.dot.delete("all")
-        self.dot.create_oval(2, 2, 10, 10, fill=STATUS_COLORS.get(self.state, self.theme["system"]), outline="")
+        self.dot.create_oval(2, 2, 10, 10, fill=self.theme["accent"] if self.state == "thinking" else self.theme["ok"] if self.state == "idle" else self.theme["error"], outline="")
 
     def _stamp(self) -> str:
-        return time.strftime("[%H:%M:%S] ")
+        return time.strftime("%H:%M")
 
     def _append(self, kind: str, text: str) -> None:
         self.chat.configure(state="normal")
-        self.chat.insert("end", self._stamp(), "stamp")
-        self.chat.insert("end", text + "\n", kind)
+        if kind == "user":
+            self.chat.insert("end", f"You · {self._stamp()}\n", "sender_user")
+            self.chat.insert("end", text + "\n\n", kind)
+        elif kind == "assistant":
+            self.chat.insert("end", f"Analyst · {self._stamp()}\n", "sender_analyst")
+            self.chat.insert("end", text + "\n\n", kind)
+            self._update_cards(text)
+        else:
+            self.chat.insert("end", self._stamp() + "  ", "stamp")
+            self.chat.insert("end", text + "\n", kind)
         self.chat.see("end")
         self.chat.configure(state="disabled")
+
+    # ---- event pump and tick --------------------------------------------
 
     def _drain(self) -> None:
         while True:
@@ -189,6 +425,7 @@ class AnalystApp:
             elif kind == "state":
                 self.state = item[1]
                 self._paint_dot()
+                self._set_panda_pose(item[1])
             elif kind == "ready":
                 self.model_label.configure(text=item[1])
             elif kind == "pick_model":
@@ -211,6 +448,8 @@ class AnalystApp:
                 self._append("system", f"still working: {', '.join(parts)}{_eta_text(self.turn_times)}")
                 self.next_update += self.update_every
         self.root.after(250, self._tick)
+
+    # ---- commands -------------------------------------------------------
 
     def _on_return(self, event) -> str:
         self._send()
@@ -247,13 +486,13 @@ class AnalystApp:
             self._on_load(name)
             return
         if self.state == "connecting":
-            self._append("system", "Still connecting to Jan — give it a moment.")
+            self._append("system", "Still connecting — give it a moment.")
             return
         if self.state == "thinking":
             self._append("system", "One thing at a time — I'm still on your last message. :3")
             return
         if self.state == "error" or self.session is None:
-            self._append("error", "Not connected. Check that Jan's Local API Server is running, then restart this window.")
+            self._append("error", "Not connected. Check that the local server is running, then restart this window.")
             return
         self.entry.delete("1.0", "end")
         _turn_stats.update(calls=0, errors=0, last=None)
@@ -261,6 +500,7 @@ class AnalystApp:
         self.next_update = self.turn_started + self.update_every
         self.state = "thinking"
         self._paint_dot()
+        self._set_panda_pose("thinking")
         self.status_label.configure(text=f"{SPIN_FRAMES[0]} thinking · 0s")
         asyncio.run_coroutine_threadsafe(self._turn(message), self.loop)
 
@@ -311,6 +551,7 @@ class AnalystApp:
         self.next_update = self.turn_started + self.update_every
         self.state = "thinking"
         self._paint_dot()
+        self._set_panda_pose("thinking")
         asyncio.run_coroutine_threadsafe(self._turn(restore_message, record_user=False), self.loop)
 
     def _ask_model_modal(self, models: list[str]) -> None:
@@ -319,8 +560,8 @@ class AnalystApp:
         chooser.transient(self.root)
         chooser.grab_set()
         chooser.configure(bg=self.theme["bg"])
-        tk.Label(chooser, text="Several models are available in Jan.\nWhich one should the analyst use?", bg=self.theme["bg"], fg=self.theme["fg"], justify="left").pack(padx=14, pady=(12, 6))
-        box = tk.Listbox(chooser, height=min(len(models), 10), bg=self.theme["entry_bg"], fg=self.theme["entry_fg"], selectbackground=self.theme["accent"], selectforeground=self.theme["bg"])
+        tk.Label(chooser, text="Several models are available.\nWhich one should the analyst use?", bg=self.theme["bg"], fg=self.theme["fg"], justify="left").pack(padx=14, pady=(12, 6))
+        box = tk.Listbox(chooser, height=min(len(models), 10), bg=self.theme["entry_bg"], fg=self.theme["entry_fg"], selectbackground=self.theme["accent"], selectforeground=self.theme["send_fg"])
         for model_id in models:
             box.insert("end", model_id)
         box.pack(padx=14, pady=6, fill="both", expand=True)
@@ -333,9 +574,9 @@ class AnalystApp:
 
         box.bind("<Double-Button-1>", choose)
         box.bind("<Return>", choose)
-        tk.Button(chooser, text="Use this one", command=choose, bg=self.theme["send_bg"], fg=self.theme["send_fg"]).pack(pady=(0, 12))
+        tk.Button(chooser, text="Use this one", command=choose, bg=self.theme["send_bg"], fg=self.theme["send_fg"], relief="flat").pack(pady=(0, 12))
 
-    # ---- worker thread -------------------------------------------------
+    # ---- worker thread --------------------------------------------------
 
     def _worker(self) -> None:
         self.loop = asyncio.new_event_loop()
@@ -350,7 +591,7 @@ class AnalystApp:
             self.session = await self.agent.start_session()
         except Exception as error:
             self.q.put(("state", "error"))
-            self.q.put(("chat", "error", f"Could not reach Jan ({error}). Start Jan, open Settings -> Local API Server, press Start, then restart this window."))
+            self.q.put(("chat", "error", f"Could not reach the local server ({error}). Start Ollama (or Jan's Local API Server), then restart this window."))
             return
         self.q.put(("ready", self.agent.model))
         self.q.put(("state", "idle"))
@@ -384,7 +625,7 @@ class AnalystApp:
             else:
                 shown = " ".join(getattr(block, "text", "") for block in result.content)
             shown = " ".join(str(shown).split())[:200]
-            self.q.put(("chat", "error" if result.is_error else "tool", f"← {shown}"))
+            self.q.put(("chat", "error" if result.is_error else "tool", f"↘ {shown}"))
 
     async def _attempt(self, message: str):
         try:
@@ -397,8 +638,7 @@ class AnalystApp:
             return state
         except asyncio.TimeoutError:
             self.q.put(("state", "idle"))
-            self.q.put(("chat", "error", f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try again; if it keeps happening, restart this window.]")
-            )
+            self.q.put(("chat", "error", f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try again; if it keeps happening, restart this window.]"))
             if await jan_chat.interrupt_active_turn(self.session):
                 self.q.put(("chat", "system", "↻ Interrupted the stuck turn — the session stays usable."))
             return None
@@ -460,7 +700,8 @@ class AnalystApp:
 
 def main() -> None:
     root = tk.Tk()
-    AnalystApp(root)
+    app = AnalystApp(root)
+    root.after(600, app._animate_panda)
     root.mainloop()
 
 

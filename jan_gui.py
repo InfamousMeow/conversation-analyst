@@ -444,7 +444,12 @@ class AnalystApp:
             self.chat.mark_set(self._live_mark, "end")
             self.chat.mark_gravity(self._live_mark, "left")
             self.chat.configure(state="disabled")
-        self._live_buffer += delta_text
+        # The local adapter sends cumulative snapshots (whole text so far),
+        # the SDK docs promise incremental deltas — accept whichever arrives.
+        if delta_text.startswith(self._live_buffer) and len(delta_text) >= len(self._live_buffer):
+            self._live_buffer = delta_text
+        else:
+            self._live_buffer += delta_text
         self.chat.configure(state="normal")
         self.chat.delete(self._live_mark, "end")
         self.chat.insert(self._live_mark, self._live_buffer, "assistant")

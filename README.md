@@ -153,6 +153,17 @@ file `last_stream_debug.log` intentionally records raw streaming text for
 debugging; delete it if you share the folder. Set `JAN_REDACT=1` to enable
 redaction with no term list (auto-masking only).
 
+### Rate limits (cloud editions)
+
+Free provider endpoints answer with HTTP 429 when you send too many requests
+per minute or exhaust the daily free budget. The window now handles this
+itself: on a 429 it waits (default 65s) and re-sends the turn automatically,
+up to 3 attempts, announcing each wait in the chat. Tune with
+`JAN_RATE_LIMIT_WAIT` (seconds) and `JAN_RATE_LIMIT_RETRIES`. Already-loaded
+files are never lost to a rate limit — they stay in memory for the session.
+If you hit the *daily* budget rather than the per-minute one, no retry helps:
+wait for the reset, or add one-time credit on the provider.
+
 ## Deploy (Mistral-managed)
 
 Push this repository to GitHub, then from the project directory:

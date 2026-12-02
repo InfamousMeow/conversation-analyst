@@ -823,29 +823,43 @@ class AnalystApp:
             shown = " ".join(str(shown).split())[:200]
             self.q.put(("chat", "error" if result.is_error else "tool", f"↘ {shown}"))
 
+    @staticmethod
+    def _is_rate_limit(text: str) -> bool:
+        lowered = (text or "").lower()
+        return "429" in lowered or "rate limit" in lowered or "too many requests" in lowered
+
     async def _attempt(self, message: str):
-        try:
-            run_task = asyncio.ensure_future(self.session.run(message, on_event=self._on_event))
-            timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
-            if timeout > 0:
-                state = await asyncio.wait_for(run_task, timeout)
-            else:
-                state = await run_task
-            return state
-        except asyncio.TimeoutError:
-            self.q.put(("state", "idle"))
-            self.q.put(("chat", "error", f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try again; if it keeps happening, restart this window.]"))
-            if await jan_chat.interrupt_active_turn(self.session):
-                self.q.put(("chat", "system", "↻ Interrupted the stuck turn — the session stays usable."))
-            return None
-        except Exception as error:
-            self.q.put(("state", "idle"))
-            self.q.put(("chat", "error", f"[Turn failed: {error}]"))
-            return None
-        finally:
-            if self.turn_started is not None:
-                self.turn_times.append(time.monotonic() - self.turn_started)
-                self.turn_started = None
+        timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
+        max_retries = max(1, int(os.environ.get("JAN_RATE_LIMIT_RETRIES", "3")))
+        wait_s = max(5.0, float(os.environ.get("JAN_RATE_LIMIT_WAIT", "65")))
+        for attempt in range(max_retries):
+            try:
+                run_task = asyncio.ensure_future(self.session.run(message, on_event=self._on_event))
+                if timeout > 0:
+                    state = await asyncio.wait_for(run_task, timeout)
+                else:
+                    state = await run_task
+                return state
+            except asyncio.TimeoutError:
+                self.q.put(("state", "idle"))
+                self.q.put(("chat", "error", f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try again; if it keeps happening, restart this window.]"))
+                if await jan_chat.interrupt_active_turn(self.session):
+                    self.q.put(("chat", "system", "↻ Interrupted the stuck turn — the session stays usable."))
+                return None
+            except Exception as error:
+                if self._is_rate_limit(str(error)) and attempt + 1 < max_retries:
+                    self.q.put(("state", "thinking"))
+                    self.q.put(("chat", "system", f"⏗ Rate-limited by the provider — waiting {int(wait_s)}s, then retrying (attempt {attempt + 2}/{max_retries}). Already-loaded files are safe."))
+                    await asyncio.sleep(wait_s)
+                    await jan_chat.interrupt_active_turn(self.session)
+                    continue
+                self.q.put(("state", "idle"))
+                self.q.put(("chat", "error", f"[Turn failed: {error}]"))
+                return None
+            finally:
+                if self.turn_started is not None:
+                    self.turn_times.append(time.monotonic() - self.turn_started)
+                    self.turn_started = None
 
     async def _turn(self, message: str, record_user: bool = True) -> None:
         if record_user:
@@ -871,6 +885,22 @@ class AnalystApp:
             state = await self._attempt(message)
             if state is None:
                 return
+        # A 429 can also arrive as a Failed state rather than an exception:
+        # wait and re-send instead of handing the failure to the user.
+        retries_left = max(0, int(os.environ.get("JAN_RATE_LIMIT_RETRIES", "3")) - 1)
+        wait_s = max(5.0, float(os.environ.get("JAN_RATE_LIMIT_WAIT", "65")))
+        while isinstance(state, jan_chat.agents.Failed) and retries_left > 0 and self._is_rate_limit(
+            f"{getattr(state.error, 'code', '')} {getattr(state.error, 'message', '')}"
+        ):
+            self.q.put(("state", "thinking"))
+            self.q.put(("chat", "system", f"⏗ Rate-limited by the provider — waiting {int(wait_s)}s, then retrying. Already-loaded files are safe."))
+            await asyncio.sleep(wait_s)
+            retries_left -= 1
+            self.turn_started = time.monotonic()
+            state = await self._attempt(message)
+            if state is None:
+                return
+
         match state:
             case jan_chat.agents.Completed(text=text):
                 if text:

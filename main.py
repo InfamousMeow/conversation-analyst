@@ -347,6 +347,60 @@ async def load_conversation_text(
     return await _ingest(ctx, "attached", title, "", content)
 
 
+_COMMON_TERMS = [
+    "always", "never", "sorry", "please", "reasonable", "crazy",
+    "normal", "fine", "whatever", "love", "need", "should",
+]
+
+
+def _digest(messages: list[dict]) -> dict:
+    """Deterministic statistics computed at load time, so the model never needs a round trip for them."""
+    per_speaker: dict[str, dict] = {}
+    for message in messages:
+        stats = per_speaker.setdefault(message["speaker"], {"messages": 0, "words": 0})
+        stats["messages"] += 1
+        stats["words"] += len(message["text"].split())
+    total_words = sum(s["words"] for s in per_speaker.values()) or 1
+    for speaker, stats in per_speaker.items():
+        stats["share_of_words"] = round(stats["words"] / total_words, 3)
+
+    stamps = sorted(
+        (t, m["speaker"]) for m in messages if (t := _parse_ts(m.get("timestamp")))
+    )
+    gaps = sorted(
+        (((t1 - t0).total_seconds(), t0, sp0, t1)
+         for (t0, sp0), (t1, sp1) in zip(stamps, stamps[1:])),
+        reverse=True,
+    )
+    longest_gaps = [
+        {
+            "from": t0.strftime("%Y-%m-%d %H:%M"),
+            "to": t1.strftime("%Y-%m-%d %H:%M"),
+            "hours": round(sec / 3600, 1),
+            "went_silent": sp0,
+        }
+        for sec, t0, sp0, t1 in gaps[:5]
+        if sec >= 3600
+    ]
+
+    common_terms: dict[str, dict] = {}
+    for term in _COMMON_TERMS:
+        pattern = re.compile(r"\b" + re.escape(term) + r"\b")
+        counts: dict[str, int] = {}
+        for message in messages:
+            count = len(pattern.findall(message["text"].lower()))
+            if count:
+                counts[message["speaker"]] = counts.get(message["speaker"], 0) + count
+        if counts:
+            common_terms[term] = {"total": sum(counts.values()), "per_speaker": counts}
+
+    return {
+        "per_speaker": per_speaker,
+        "longest_gaps": longest_gaps,
+        "common_terms": common_terms,
+    }
+
+
 def _render_transcript(messages: list[dict]) -> str:
     lines = []
     for m in messages:
@@ -420,6 +474,7 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
         if 0 < words <= limit:
             result["full_text"] = _render_transcript(record["messages"])
             result["full_text_words"] = words
+        result["digest"] = _digest(record["messages"])
     if fmt == "csv":
         result.update(
             row_count=len(record["rows"] or []),

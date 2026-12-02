@@ -145,6 +145,12 @@ async def run() -> None:
     assert txt["speakers"] == ["Ana", "Ben"], txt["speakers"]
     assert "full_text" in txt and txt["full_text_words"] > 0, txt.keys()
     assert "Ana:" in txt["full_text"] and "[" in txt["full_text"], txt["full_text"]
+    digest = txt["digest"]
+    assert digest["per_speaker"]["Ana"]["messages"] == 3, digest
+    assert digest["per_speaker"]["Ana"]["share_of_words"] > 0
+    assert digest["longest_gaps"] == [], digest["longest_gaps"]
+    assert digest["common_terms"]["whatever"]["total"] == 2, digest["common_terms"]
+    assert digest["common_terms"]["whatever"]["per_speaker"] == {"Ben": 1, "Ana": 1}
 
     stats = await main.dataset_stats(dataset_id=txt["dataset_id"])
     assert stats["total_messages"] == 5 and stats["total_words"] > 0
@@ -237,6 +243,8 @@ async def run() -> None:
         file_id="f8", title="long.txt", content_b64=base64.b64encode(long_file.encode()).decode()
     )
     os.environ.pop("JAN_FULL_TEXT_WORDS", None)
+    assert "full_text" not in long_load
+    assert "digest" in long_load and long_load["digest"]["per_speaker"]["Ana"]["messages"] == 70
     long_timeline = await main.activity_timeline(dataset_id=long_load["dataset_id"], bucket="day")
     assert "counts" not in long_timeline and long_timeline["active_days"] == 70, long_timeline
     assert len(long_timeline["busiest_days"]) == 15 and long_timeline["busiest_days"][0]["messages"] == 1

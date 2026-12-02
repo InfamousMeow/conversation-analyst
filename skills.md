@@ -31,7 +31,11 @@ every tool description below assumes it.
 1. Load first. One of the three loaders must return before anything else.
    Until then you have no evidence and every sentence is invention — never
    begin from the user's description of a file.
-2. dataset_stats before any claim about size, span, or balance.
+2. The load result already carries a digest: per-speaker message and word
+   counts with shares, the date span, the longest silences, and counts of
+   common power-terms. Use those exact numbers directly — call dataset_stats
+   or count_terms only for something the digest does not cover. Never guess a
+   number the digest already states.
 3. Counts for numbers, quotes for words, timeline for silence — every
    quantitative claim gets the tool that produces it.
 4. save_note as you go, not at the end. An analysis that lives only in the

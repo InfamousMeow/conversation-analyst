@@ -44,7 +44,7 @@ then either:
   box, send button, live status dot, save/load chat), or
 - run `start-agent.bat` — the colourful terminal edition.
 
-Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 24576.
+Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 16384.
 
 ## Local use with Ollama instead of Jan
 
@@ -54,16 +54,21 @@ with tuned settings (16k context, keep-alive, KV-cache quantisation) — if
 Ollama was already running, quit it from the system tray first so the
 settings take effect. Change `JAN_MODEL` in the script to match any model
 you have pulled (`ollama list`). The scripts also build a tuned copy
-(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 24576 context and a 1500-token reply cap) and
+(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 16384 context and a 1500-token reply cap) and
 the agent appends Qwen3's `/no_think` soft switch automatically for Qwen3
 models, so replies skip the hidden thinking pass; set `JAN_PROMPT_SUFFIX`
 to override or empty it to allow thinking.
 
-Small conversations (up to 2500 words by default) are pre-read for the
-model: the load result includes the entire transcript verbatim, so the
-analyst can quote and analyse immediately instead of spending several slow
-turns paging through `list_messages`. Set `JAN_FULL_TEXT_WORDS` to raise,
-lower or disable the threshold (0 disables the pre-read).
+Every load result also carries a **digest** computed in Python at load time:
+per-speaker message/word counts with word shares, the date span, the five
+longest silences, and per-speaker counts of common power-terms (always,
+never, sorry, reasonable, crazy, …). The model can quote these numbers
+directly — no tool-call round trip needed. Small conversations (up to 2500
+words by default) are additionally pre-read: the load result includes the
+entire transcript verbatim, so the analyst can quote and analyse
+immediately instead of spending slow turns paging through `list_messages`.
+Set `JAN_FULL_TEXT_WORDS` to raise, lower or disable that threshold
+(0 disables the pre-read).
 
 `skills.md` is the agent's discipline file, loaded into its instructions at
 every startup: the output contract (Observation / Inference / Alternative /

@@ -54,7 +54,7 @@ with tuned settings (16k context, keep-alive, KV-cache quantisation) — if
 Ollama was already running, quit it from the system tray first so the
 settings take effect. Change `JAN_MODEL` in the script to match any model
 you have pulled (`ollama list`). The scripts also build a tuned copy
-(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 16384 context and a 1500-token reply cap) and
+(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 16384 context and a 900-token reply cap) and
 the agent appends Qwen3's `/no_think` soft switch automatically for Qwen3
 models, so replies skip the hidden thinking pass; set `JAN_PROMPT_SUFFIX`
 to override or empty it to allow thinking.
@@ -69,6 +69,11 @@ load result includes the entire transcript verbatim, so the analyst can quote
 and analyse immediately instead of spending slow turns paging through
 `list_messages`. Set `JAN_FULL_TEXT_WORDS` to raise, lower or disable that
 threshold (0 disables the pre-read).
+
+On startup the GUI runs one **warm-up turn** in a throwaway session while the
+red panda is still connecting: this pays the large system-prompt prefill once,
+at launch, so your first real question skips it (the server's prompt cache
+keeps the prefix). Disable with `JAN_WARMUP=0`.
 
 To keep the prompt (and therefore prefill time) small on a CPU-only machine,
 the local edition exposes a **lean tool set of 7**: `load_conversation_path`,

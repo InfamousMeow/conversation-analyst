@@ -666,6 +666,18 @@ class AnalystApp:
             self.q.put(("state", "error"))
             self.q.put(("chat", "error", f"Could not reach the local server ({error}). Start Ollama (or Jan's Local API Server), then restart this window."))
             return
+        # Warm-up: pay the big system-prompt prefill now, behind the connecting
+        # panda, instead of during the first real question. The server's prompt
+        # cache keeps the prefix, so turn 1 skips it (verified: second turns
+        # show cached n_tokens = full prompt). Disable with JAN_WARMUP=0.
+        if os.environ.get("JAN_WARMUP", "1") != "0":
+            self.q.put(("chat", "system", "Warming up the model (first-time cost only)…"))
+            try:
+                warm = await self.agent.start_session()
+                await asyncio.wait_for(warm.run("Warm-up: reply with the single word 'ready' and nothing else."), timeout=600)
+                await warm.cancel()
+            except Exception:
+                pass  # best-effort: the prefill happened, which was the point
         self.q.put(("ready", self.agent.model))
         self.q.put(("state", "idle"))
         greeting = (

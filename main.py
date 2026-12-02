@@ -357,12 +357,16 @@ def _digest(messages: list[dict]) -> dict:
     """Deterministic statistics computed at load time, so the model never needs a round trip for them."""
     per_speaker: dict[str, dict] = {}
     for message in messages:
-        stats = per_speaker.setdefault(message["speaker"], {"messages": 0, "words": 0})
+        stats = per_speaker.setdefault(message["speaker"], {"messages": 0, "words": 0, "chars": 0})
         stats["messages"] += 1
         stats["words"] += len(message["text"].split())
+        stats["chars"] += len(message["text"])
     total_words = sum(s["words"] for s in per_speaker.values()) or 1
+    total_words_exact = sum(s["words"] for s in per_speaker.values())
     for speaker, stats in per_speaker.items():
         stats["share_of_words"] = round(stats["words"] / total_words, 3)
+        stats["avg_words_per_message"] = round(stats["words"] / stats["messages"], 2)
+    longest = max(messages, key=lambda m: len(m["text"]), default=None)
 
     stamps = sorted(
         (t, m["speaker"]) for m in messages if (t := _parse_ts(m.get("timestamp")))
@@ -395,7 +399,14 @@ def _digest(messages: list[dict]) -> dict:
             common_terms[term] = {"total": sum(counts.values()), "per_speaker": counts}
 
     return {
+        "total_messages": len(messages),
+        "total_words": total_words_exact,
         "per_speaker": per_speaker,
+        "longest_message": {"speaker": longest["speaker"], "chars": len(longest["text"])} if longest else None,
+        "span": {
+            "first": stamps[0][0].strftime("%Y-%m-%d %H:%M") if stamps else None,
+            "last": stamps[-1][0].strftime("%Y-%m-%d %H:%M") if stamps else None,
+        },
         "longest_gaps": longest_gaps,
         "common_terms": common_terms,
     }

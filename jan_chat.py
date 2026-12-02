@@ -153,76 +153,7 @@ async def load_conversation_path(
     return await main._ingest(ctx, "local", title, mime, text)
 
 
-KB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge")
 SESSIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions")
-
-
-@agents.tool(model_access="direct")
-async def save_note(ctx: agents.ToolCallbackContext, /, title: str, content: str) -> dict:
-    """Save a finding, report or summary as a markdown note in the local knowledge base folder."""
-    os.makedirs(KB_DIR, exist_ok=True)
-    safe = re.sub(r"[^A-Za-z0-9 _-]", "", title).strip() or "note"
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = os.path.join(KB_DIR, f"{stamp}-{safe[:60]}.md")
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(f"# {title}\n\n{content}\n")
-    return {"saved": path, "title": title}
-
-
-@agents.tool(model_access="direct")
-async def search_knowledge_base(ctx: agents.ToolCallbackContext, /, query: str) -> dict:
-    """Search previously saved notes in the knowledge base for lines matching the query."""
-    if not os.path.isdir(KB_DIR):
-        return {"matches": [], "total": 0, "note": "the knowledge base is empty"}
-    needle = query.lower().strip()
-    matches = []
-    for name in sorted(os.listdir(KB_DIR), reverse=True):
-        if not name.lower().endswith((".md", ".txt")):
-            continue
-        with open(os.path.join(KB_DIR, name), encoding="utf-8", errors="replace") as handle:
-            for number, line in enumerate(handle, 1):
-                if needle and needle in line.lower():
-                    matches.append({"file": name, "line": number, "text": line.strip()[:200]})
-                if len(matches) >= 30:
-                    break
-        if len(matches) >= 30:
-            break
-    return {"matches": matches, "total": len(matches)}
-
-
-@agents.tool(model_access="direct")
-async def search_local_files(
-    ctx: agents.ToolCallbackContext,
-    /,
-    directory: Annotated[str, Field(description="Folder to look in, e.g. the user's Downloads folder.")],
-    query: Annotated[str, Field(description="Only include files whose text contains this (empty = list all).", )] = "",
-) -> dict:
-    """Find conversation files (.txt/.html/.csv) in a folder, optionally only those containing query text."""
-    folder = os.path.expanduser(directory.strip() or "~/Downloads")
-    if not os.path.isdir(folder):
-        raise agents.ToolError(f"No folder at '{folder}'. Ask the user for the correct folder.")
-    needle = query.lower().strip()
-    results = []
-    for name in sorted(os.listdir(folder)):
-        if not name.lower().endswith((".txt", ".md", ".html", ".htm", ".csv")):
-            continue
-        path = os.path.join(folder, name)
-        try:
-            size = os.path.getsize(path)
-        except OSError:
-            continue
-        entry = {"file": name, "path": path, "size_kb": round(size / 1024, 1)}
-        if needle:
-            try:
-                with open(path, encoding="utf-8", errors="replace") as handle:
-                    hits = handle.read(2_000_000).lower().count(needle)
-            except OSError:
-                continue
-            if hits == 0:
-                continue
-            entry["query_hits"] = hits
-        results.append(entry)
-    return {"directory": folder, "files": results[:50], "total": len(results)}
 
 
 LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psychologist unafraid of the nitty-gritty, grounded in sociology and philosophy. You read conversation files on this computer and tell the user the truth about them — kindly, but without softening or evasion.
@@ -262,7 +193,7 @@ LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical 
 - Philosophy: Stoic dichotomy of control; Sartre's bad faith; Buber I-Thou/I-It; Nietzsche's ressentiment; virtue ethics.
 
 ## Power and influence examinations
-When asked how a powerful person shaped another's beliefs, choices, or sense of normal: establish the power base with evidence (authority; share of words via linguistic_markers; who questions/answers; who apologises/never; whose vocabulary wins via count_terms like 'reasonable', 'crazy', 'overreacting', 'normal'); map mechanisms with quotes and numbers (normalization, agenda-setting, gaslighting, coercive control (Stark), conditional approval and intermittent reinforcement, authority appeals (Milgram, Zimbardo), Cialdini's principles, hegemony (Gramsci), discursive power (Foucault)); trace consequences (what the less powerful stopped claiming or redefined as their own fault); end with counter-moves — naming the frame, external reality checks, documentation, boundaries, exits — each grounded in evidence found.
+When asked how a powerful person shaped another's beliefs, choices, or sense of normal: establish the power base with evidence (authority; share of words via the digest; who questions/answers; who apologises/never; whose vocabulary wins via count_terms like 'reasonable', 'crazy', 'overreacting', 'normal'); map mechanisms with quotes and numbers (normalization, agenda-setting, gaslighting, coercive control (Stark), conditional approval and intermittent reinforcement, authority appeals (Milgram, Zimbardo), Cialdini's principles, hegemony (Gramsci), discursive power (Foucault)); trace consequences (what the less powerful stopped claiming or redefined as their own fault); end with counter-moves — naming the frame, external reality checks, documentation, boundaries, exits — each grounded in evidence found.
 
 ## Reports
 For a written report or summary, write it out in full in your reply so the user can copy it; base every number on tool results from this conversation.
@@ -271,8 +202,7 @@ For a written report or summary, write it out in full in your reply so the user 
 You remember the file, its dataset_id, speakers, and every earlier number and interpretation. Never ask the user to re-share or re-explain; build on earlier findings and connect deepening questions to them.
 An analysis already delivered is a base to update, not a script to re-run: if the user asks to continue, deepen, or redo it, extend the existing analysis with only the evidence still missing — never re-read messages you already read, repeat identical tool calls, or restate what you already said unless asked.
 
-## Local extras
-save_note saves findings/reports to the knowledge base; search_knowledge_base searches saved notes; search_local_files lists .txt/.md/.html/.csv files in a folder or finds which contain a query. save_note after major analyses or when asked to remember; search the knowledge base before asking the user to re-explain; search_local_files when a file name or location is unclear."""
+"""
 
 
 def _skills_discipline() -> str:
@@ -289,9 +219,20 @@ def _skills_discipline() -> str:
 _SKILLS_FALLBACK = """## Discipline
 - "Observation:" (quote/number/timestamp) vs "Inference (confidence):" (naming its evidence) vs "Alternative:" (a rival reading plus what would distinguish it), each on its own line.
 - "REASONING:" before anything multi-step; end replies that did work with "TASK CHECK: DONE/PARTIAL/BLOCKED".
-- Load first; dataset_stats before size claims; counts for numbers, quotes for words, timeline for silence; save_note as you go; never reload a file the session already has."""
+- Load first; use the load result's digest for size, span and share numbers; counts for numbers, quotes for words, timeline for silence; never reload a file the session already has."""
 
 LOCAL_INSTRUCTIONS = LOCAL_INSTRUCTIONS.replace("{{SKILLS}}", _skills_discipline() or _SKILLS_FALLBACK)
+
+LOCAL_TOOLS = (
+    main.load_conversation_text,
+    load_conversation_path,
+    main.count_terms,
+    main.find_quotes,
+    main.list_messages,
+    main.activity_timeline,
+    main.linguistic_markers,
+)
+
 
 async def build_agent() -> agents.Agent:
     base_url = os.environ.get("JAN_BASE_URL", "http://localhost:1337/v1")
@@ -306,22 +247,7 @@ async def build_agent() -> agents.Agent:
         model=model,
         instructions=LOCAL_INSTRUCTIONS + (suffix or ""),
         builtins=agents.Builtins.none(),
-        tools=[
-            main.load_conversation_file,
-            main.load_conversation_text,
-            load_conversation_path,
-            main.dataset_stats,
-            main.count_terms,
-            main.find_quotes,
-            main.list_messages,
-            main.activity_timeline,
-            main.linguistic_markers,
-            main.numeric_column_stats,
-            main.crosstab,
-            save_note,
-            search_knowledge_base,
-            search_local_files,
-        ],
+        tools=list(LOCAL_TOOLS),
         completion=config,
     )
 
@@ -411,7 +337,7 @@ HELP_TEXT = """Commands:
 
 Examples (edit the path to your file):
   load C:\\Users\\me\\Downloads\\chat.txt and tell me who talks more, with real numbers
-  show me the dataset_stats output only — no interpretation yet
+  show me the digest numbers only — no interpretation yet
   quote 5 exact lines where one person sets the agenda, with timestamps
   explain Goffman's face-work using a moment from this conversation
 Anything else you type is just chat — greet me, ask me things, think out loud."""

@@ -60,15 +60,24 @@ models, so replies skip the hidden thinking pass; set `JAN_PROMPT_SUFFIX`
 to override or empty it to allow thinking.
 
 Every load result also carries a **digest** computed in Python at load time:
-per-speaker message/word counts with word shares, the date span, the five
-longest silences, and per-speaker counts of common power-terms (always,
-never, sorry, reasonable, crazy, …). The model can quote these numbers
-directly — no tool-call round trip needed. Small conversations (up to 2500
-words by default) are additionally pre-read: the load result includes the
-entire transcript verbatim, so the analyst can quote and analyse
-immediately instead of spending slow turns paging through `list_messages`.
-Set `JAN_FULL_TEXT_WORDS` to raise, lower or disable that threshold
-(0 disables the pre-read).
+per-speaker message/word counts with word shares, total size, average words
+per message, the date span, the five longest silences, and per-speaker counts
+of common power-terms (always, never, sorry, reasonable, crazy, …). The model
+can quote these numbers directly — no tool-call round trip needed. Small
+conversations (up to 2500 words by default) are additionally pre-read: the
+load result includes the entire transcript verbatim, so the analyst can quote
+and analyse immediately instead of spending slow turns paging through
+`list_messages`. Set `JAN_FULL_TEXT_WORDS` to raise, lower or disable that
+threshold (0 disables the pre-read).
+
+To keep the prompt (and therefore prefill time) small on a CPU-only machine,
+the local edition exposes a **lean tool set of 7**: `load_conversation_path`,
+`load_conversation_text`, `count_terms`, `find_quotes`, `list_messages`,
+`activity_timeline`, `linguistic_markers`. The tools the digest replaced
+(`dataset_stats`) and the cold-path extras (CSV stats/crosstab, notes,
+knowledge-base and local-file search, attached-file loading) still exist in
+`main.py` for the cloud edition, but the local agent no longer carries their
+schemas.
 
 `skills.md` is the agent's discipline file, loaded into its instructions at
 every startup: the output contract (Observation / Inference / Alternative /

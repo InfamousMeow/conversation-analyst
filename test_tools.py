@@ -151,6 +151,14 @@ async def run() -> None:
     assert digest["longest_gaps"] == [], digest["longest_gaps"]
     assert digest["common_terms"]["whatever"]["total"] == 2, digest["common_terms"]
     assert digest["common_terms"]["whatever"]["per_speaker"] == {"Ben": 1, "Ana": 1}
+    assert digest["total_messages"] == 5, digest
+    expected_words = sum(
+        len(line.split(": ", 1)[1].split()) for line in TXT.strip().splitlines()
+    )
+    assert digest["total_words"] == expected_words, digest
+    assert digest["span"]["first"] and digest["span"]["last"], digest
+    assert digest["per_speaker"]["Ana"]["avg_words_per_message"] > 0, digest
+    assert digest["longest_message"]["speaker"] in {"Ana", "Ben"}, digest
 
     stats = await main.dataset_stats(dataset_id=txt["dataset_id"])
     assert stats["total_messages"] == 5 and stats["total_words"] > 0

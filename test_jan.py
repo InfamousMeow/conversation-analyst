@@ -49,6 +49,15 @@ async def run() -> None:
     provider = config.build_provider()
     assert provider is not None
 
+    # The local agent carries only the lean 7-tool set (speed: schemas live at
+    # the front of the prompt, so every extra tool costs prefill time).
+    expected = {
+        "load_conversation_text", "load_conversation_path", "count_terms",
+        "find_quotes", "list_messages", "activity_timeline", "linguistic_markers",
+    }
+    names = {tool.__name__ for tool in jan_chat.LOCAL_TOOLS}
+    assert names == expected, names
+
     print("All Jan-edition tests passed.")
 
 

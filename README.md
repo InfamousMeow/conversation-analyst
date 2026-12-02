@@ -65,6 +65,13 @@ analyst can quote and analyse immediately instead of spending several slow
 turns paging through `list_messages`. Set `JAN_FULL_TEXT_WORDS` to raise,
 lower or disable the threshold (0 disables the pre-read).
 
+`skills.md` is the agent's discipline file, loaded into its instructions at
+every startup: the output contract (Observation / Inference / Alternative /
+REASONING / TASK CHECK), the order of operations, and per-tool rules (exact
+counts with denominators, verbatim quotes with their surrounding lines, no
+re-loading a file the session already has). Edit it to retrain the agent's
+work habits without touching any code.
+
 ## The window (jan_gui.py)
 
 The GUI is a calm editorial layout: the conversation fills the centre with a

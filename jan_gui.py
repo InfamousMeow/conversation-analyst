@@ -154,6 +154,9 @@ class AnalystApp:
         self.card_rows: list[list] = []
         self.panda_phase = 0
         self.panda_state = "connecting"
+        self._live_entry_id: str | None = None
+        self._live_buffer = ""
+        self._live_mark = "live_text"
 
         root.title(f"Conversation analyst — {jan_chat._server_name()}")
         root.geometry("1180x720")
@@ -414,6 +417,8 @@ class AnalystApp:
         return time.strftime("%H:%M")
 
     def _append(self, kind: str, text: str) -> None:
+        if kind != "assistant" and self._live_entry_id is not None:
+            self._seal_live()
         self.chat.configure(state="normal")
         if kind == "user":
             self.chat.insert("end", f"You · {self._stamp()}\n", "sender_user")
@@ -428,6 +433,43 @@ class AnalystApp:
         self.chat.see("end")
         self.chat.configure(state="disabled")
 
+    # ---- live streaming --------------------------------------------------
+
+    def _on_delta(self, entry_id: str, delta_text: str) -> None:
+        if entry_id != self._live_entry_id:
+            self._live_entry_id = entry_id
+            self._live_buffer = ""
+            self.chat.configure(state="normal")
+            self.chat.insert("end", f"Analyst · {self._stamp()}\n", "sender_analyst")
+            self.chat.mark_set(self._live_mark, "end")
+            self.chat.mark_gravity(self._live_mark, "left")
+            self.chat.configure(state="disabled")
+        self._live_buffer += delta_text
+        self.chat.configure(state="normal")
+        self.chat.delete(self._live_mark, "end")
+        self.chat.insert(self._live_mark, self._live_buffer, "assistant")
+        self.chat.see("end")
+        self.chat.configure(state="disabled")
+
+    def _replace_live(self, text: str) -> None:
+        self.chat.configure(state="normal")
+        self.chat.delete(self._live_mark, "end")
+        self.chat.insert(self._live_mark, text + "\n\n", "assistant")
+        self.chat.see("end")
+        self.chat.configure(state="disabled")
+        self._update_cards(text)
+        self._live_entry_id = None
+        self._live_buffer = ""
+
+    def _seal_live(self) -> None:
+        if self._live_entry_id is None:
+            return
+        self.chat.configure(state="normal")
+        self.chat.insert("end", "\n\n")
+        self.chat.configure(state="disabled")
+        self._live_entry_id = None
+        self._live_buffer = ""
+
     # ---- event pump and tick --------------------------------------------
 
     def _drain(self) -> None:
@@ -439,9 +481,15 @@ class AnalystApp:
             kind = item[0]
             if kind == "chat":
                 _, tag, text = item
-                self._append(tag, text)
+                if tag == "assistant" and self._live_entry_id is not None:
+                    self._replace_live(text)
+                else:
+                    self._append(tag, text)
                 if tag in {"user", "assistant"}:
                     self.transcript.append({"role": "user" if tag == "user" else "assistant", "text": text})
+            elif kind == "delta":
+                _, entry_id, delta_text = item
+                self._on_delta(entry_id, delta_text)
             elif kind == "state":
                 self.state = item[1]
                 self._paint_dot()
@@ -631,6 +679,9 @@ class AnalystApp:
 
     def _on_event(self, event) -> None:
         jan_chat._track_turn(event)
+        if isinstance(event, jan_chat.agents.TextDelta):
+            self.q.put(("delta", event.entry_id, event.text))
+            return
         if isinstance(event, jan_chat.agents.EntryAdded) and isinstance(event.entry, jan_chat.agents.ToolCallEntry):
             _turn_stats["calls"] += 1
             _turn_stats["last"] = f"called {event.entry.name}"

@@ -5,14 +5,15 @@ rem ---- Point the agent at Ollama instead of Jan ----
 set JAN_BASE_URL=http://localhost:11434/v1
 set JAN_API_KEY=ollama
 set JAN_MODEL=qwen3:8b
-set JAN_CONTEXT_WINDOW=16384
+set JAN_CONTEXT_WINDOW=24576
 
 rem ---- Ollama speed settings (only apply when THIS script starts the server) ----
-set OLLAMA_CONTEXT_LENGTH=16384
+set OLLAMA_CONTEXT_LENGTH=24576
 set JAN_TURN_SECONDS=1200
 set OLLAMA_KEEP_ALIVE=1h
 set OLLAMA_FLASH_ATTENTION=1
 set OLLAMA_KV_CACHE_TYPE=q8_0
+set OLLAMA_NUM_PARALLEL=1
 
 rem ---- Start the Ollama server unless it is already running ----
 start "Ollama server" /min cmd /c "ollama serve"

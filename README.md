@@ -44,7 +44,7 @@ then either:
   box, send button, live status dot, save/load chat), or
 - run `start-agent.bat` — the colourful terminal edition.
 
-Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 16384.
+Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 24576.
 
 ## Local use with Ollama instead of Jan
 
@@ -54,7 +54,7 @@ with tuned settings (16k context, keep-alive, KV-cache quantisation) — if
 Ollama was already running, quit it from the system tray first so the
 settings take effect. Change `JAN_MODEL` in the script to match any model
 you have pulled (`ollama list`). The scripts also build a tuned copy
-(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 16384 context) and
+(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 24576 context and a 1500-token reply cap) and
 the agent appends Qwen3's `/no_think` soft switch automatically for Qwen3
 models, so replies skip the hidden thinking pass; set `JAN_PROMPT_SUFFIX`
 to override or empty it to allow thinking.

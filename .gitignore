@@ -5,3 +5,4 @@ gui_theme.txt
 sessions/
 .venv/
 __pycache__/
+last_stream_debug.log

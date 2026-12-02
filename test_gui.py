@@ -93,6 +93,21 @@ def run() -> None:
     noticed, interp, alt = jan_gui._extract_cards(sample)
     assert len(noticed) == 1 and len(interp) == 1 and len(alt) == 1
     assert app.theme is jan_gui.GUI_THEMES["plum"]
+
+    # Streaming: cumulative snapshots must replace, not stack.
+    for snap in ("I", "I'm", "I'm ready", "I'm ready. Please share the file."):
+        app._on_delta("entry-1", snap)
+    assert app._live_buffer == "I'm ready. Please share the file.", app._live_buffer
+    # True increments must append.
+    app._on_delta("entry-2", "Hello")
+    app._on_delta("entry-2", " world")
+    assert app._live_buffer == "Hello world", app._live_buffer
+    # A stale duplicate of the current text changes nothing.
+    app._on_delta("entry-2", "Hello")
+    assert app._live_buffer == "Hello world", app._live_buffer
+    # The final text replaces the live block and clears its state.
+    app._replace_live("Final reply.")
+    assert app._live_entry_id is None and app._live_buffer == ""
     print("All GUI smoke tests passed.")
 
 

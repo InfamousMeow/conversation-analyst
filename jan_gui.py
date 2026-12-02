@@ -156,7 +156,13 @@ class AnalystApp:
         self.panda_state = "connecting"
         self._live_entry_id: str | None = None
         self._live_buffer = ""
-        self._live_mark = "live_text"
+        self._live_start = "1.0"
+        self._stream_debug_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "last_stream_debug.log")
+        try:  # one file per launch: the debug log always describes the most recent run
+            with open(self._stream_debug_path, "w", encoding="utf-8") as handle:
+                handle.write(f"--- launch {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
+        except OSError:
+            pass
 
         root.title(f"Conversation analyst — {jan_chat._server_name()}")
         root.geometry("1180x720")
@@ -435,31 +441,49 @@ class AnalystApp:
 
     # ---- live streaming --------------------------------------------------
 
+    def _debug_stream(self, line: str) -> None:
+        """Append one line to last_stream_debug.log so a rendering bug can be diagnosed from evidence."""
+        try:
+            if os.path.getsize(self._stream_debug_path) > 1_000_000:
+                return
+            with open(self._stream_debug_path, "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        except OSError:
+            pass
+
     def _on_delta(self, entry_id: str, delta_text: str) -> None:
+        self._debug_stream(f"DELTA entry={entry_id} len={len(delta_text)} text={delta_text[:300]!r}")
         if entry_id != self._live_entry_id:
             self._live_entry_id = entry_id
             self._live_buffer = ""
             self.chat.configure(state="normal")
+            self._live_start = self.chat.index("end-1c")
             self.chat.insert("end", f"Analyst · {self._stamp()}\n", "sender_analyst")
-            self.chat.mark_set(self._live_mark, "end")
-            self.chat.mark_gravity(self._live_mark, "left")
             self.chat.configure(state="disabled")
-        # The local adapter sends cumulative snapshots (whole text so far),
-        # the SDK docs promise incremental deltas — accept whichever arrives.
+        # The stream may deliver true increments ("I", "'m", " ready") or
+        # cumulative snapshots ("I", "I'm", "I'm ready") — accept whichever.
         if delta_text.startswith(self._live_buffer) and len(delta_text) >= len(self._live_buffer):
             self._live_buffer = delta_text
+        elif self._live_buffer.startswith(delta_text):
+            return  # stale duplicate of what is already shown
         else:
             self._live_buffer += delta_text
         self.chat.configure(state="normal")
-        self.chat.delete(self._live_mark, "end")
-        self.chat.insert(self._live_mark, self._live_buffer, "assistant")
+        if self.chat.tag_ranges("live_text"):
+            self.chat.delete("live_text.first", "live_text.last")
+        self.chat.insert("end", self._live_buffer, ("assistant", "live_text"))
+        self.chat.tag_add("live_block", self._live_start, "end-1c")
         self.chat.see("end")
         self.chat.configure(state="disabled")
 
     def _replace_live(self, text: str) -> None:
+        self._debug_stream(f"FINAL len={len(text)} text={text[:300]!r}")
         self.chat.configure(state="normal")
-        self.chat.delete(self._live_mark, "end")
-        self.chat.insert(self._live_mark, text + "\n\n", "assistant")
+        if self.chat.tag_ranges("live_text"):
+            self.chat.delete("live_text.first", "live_text.last")
+        self.chat.tag_remove("live_text", "1.0", "end")
+        self.chat.tag_remove("live_block", "1.0", "end")
+        self.chat.insert("end", text + "\n\n", "assistant")
         self.chat.see("end")
         self.chat.configure(state="disabled")
         self._update_cards(text)
@@ -469,8 +493,11 @@ class AnalystApp:
     def _seal_live(self) -> None:
         if self._live_entry_id is None:
             return
+        self._debug_stream("SEALED (interrupted by another message)")
         self.chat.configure(state="normal")
         self.chat.insert("end", "\n\n")
+        self.chat.tag_remove("live_text", "1.0", "end")
+        self.chat.tag_remove("live_block", "1.0", "end")
         self.chat.configure(state="disabled")
         self._live_entry_id = None
         self._live_buffer = ""
@@ -518,7 +545,8 @@ class AnalystApp:
             text = f"{spin} thinking · {', '.join(parts)} · {last}"
             self.status_label.configure(text=text)
             if self.update_every > 0 and time.monotonic() >= self.next_update:
-                self._append("system", f"still working: {', '.join(parts)}{_eta_text(self.turn_times)}")
+                if self._live_entry_id is None:  # never interrupt a streaming reply with a status line
+                    self._append("system", f"still working: {', '.join(parts)}{_eta_text(self.turn_times)}")
                 self.next_update += self.update_every
         self.root.after(250, self._tick)
 

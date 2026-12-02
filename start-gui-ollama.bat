@@ -7,6 +7,10 @@ set JAN_API_KEY=ollama
 set JAN_MODEL=qwen3:8b
 set JAN_CONTEXT_WINDOW=16384
 
+rem ---- Set to 1 to use the uncensored model (huihui_ai/qwen3-abliterated:8b) ----
+rem ---- Downloads ~5 GB the first time. Set to 0 for the standard model.     ----
+set USE_UNCENSORED=0
+
 rem ---- Ollama speed settings (only apply when THIS script starts the server) ----
 set OLLAMA_CONTEXT_LENGTH=16384
 set JAN_TURN_SECONDS=1200
@@ -19,15 +23,22 @@ rem ---- Start the Ollama server unless it is already running ----
 start "Ollama server" /min cmd /c "ollama serve"
 timeout /t 3 >nul
 
-rem ---- Make sure the model is present, then build the tuned copy and prefer it ----
+rem ---- Standard model: make sure it is present, then build the tuned copy ----
 echo Checking qwen3:8b (downloads ~5 GB the first time, instant after that)...
 ollama pull qwen3:8b
 ollama create qwen3-fast -f Modelfile.fast >nul 2>&1
-if not errorlevel 1 (
-  set JAN_MODEL=qwen3-fast
-) else (
-  set JAN_MODEL=qwen3:8b
-)
+if not errorlevel 1 set JAN_MODEL=qwen3-fast
+if errorlevel 1 set JAN_MODEL=qwen3:8b
 
+rem ---- Uncensored model: only pulled/built when you asked for it ----
+if "%USE_UNCENSORED%"=="0" goto run
+echo Checking huihui_ai/qwen3-abliterated:8b (downloads ~5 GB the first time)...
+ollama pull huihui_ai/qwen3-abliterated:8b
+ollama create qwen3-uncensored-fast -f Modelfile.uncensored >nul 2>&1
+if errorlevel 1 echo Could not build qwen3-uncensored-fast - staying on %JAN_MODEL%.
+if not errorlevel 1 set JAN_MODEL=qwen3-uncensored-fast
+
+:run
+echo Using model: %JAN_MODEL%
 uv run python jan_gui.py
 pause

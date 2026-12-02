@@ -1,0 +1,4 @@
+FROM huihui_ai/qwen3-abliterated:8b
+PARAMETER num_ctx 16384
+PARAMETER num_thread 12
+PARAMETER num_predict 900

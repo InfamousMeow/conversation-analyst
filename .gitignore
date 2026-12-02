@@ -6,3 +6,4 @@ sessions/
 .venv/
 __pycache__/
 last_stream_debug.log
+openrouter_key.txt

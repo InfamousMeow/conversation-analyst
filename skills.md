@@ -45,7 +45,8 @@ memory. Re-loading the file every turn burns the context the analysis needs.
 ## Tools
 
 Loaders (see order of operations for when):
-- load_conversation_path — a file at a path on this PC.
+- load_conversation_path — a file at a path on this PC. Only with the user's
+  exact path: never guess or auto-complete one — a wrong guess wastes a turn.
 - load_conversation_text — text pasted directly into the chat. The usual
   choice when the user pastes; treat pasted text as complete, not partial.
 

@@ -54,10 +54,33 @@ with tuned settings (16k context, keep-alive, KV-cache quantisation) — if
 Ollama was already running, quit it from the system tray first so the
 settings take effect. Change `JAN_MODEL` in the script to match any model
 you have pulled (`ollama list`). The scripts also build a tuned copy
-(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 16384 context and a 900-token reply cap) and
+(`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 16384 context, 12
+threads and a 900-token reply cap) and
 the agent appends Qwen3's `/no_think` soft switch automatically for Qwen3
 models, so replies skip the hidden thinking pass; set `JAN_PROMPT_SUFFIX`
 to override or empty it to allow thinking.
+
+**Uncensored variant:** set `USE_UNCENSORED=1` at the top of
+`start-gui-ollama.bat` to switch to `huihui_ai/qwen3-abliterated:8b` (refusal
+training removed; ~5 GB download the first time). The script builds it as
+`qwen3-uncensored-fast` from `Modelfile.uncensored` with the same tuning as
+the standard model — never point `JAN_MODEL` at a raw abliterated tag: an
+untuned copy loses the thread pin and the reply cap, and the model rambles
+for minutes. Abliterated models are less disciplined: expect more rambling
+and occasional invented details, and switch `USE_UNCENSORED` back to `0` if
+the standard model handles your material (it usually does — its directness
+comes from the instructions, not from censorship settings).
+
+## Use OpenRouter (cloud) instead of a local model
+
+`start-gui-openrouter.bat` runs the same agent against OpenRouter's
+OpenAI-compatible API — no Ollama, no model download, much faster replies.
+Setup: create a key at openrouter.ai/keys, save it as `openrouter_key.txt`
+in the app folder (gitignored), pick a model ID from openrouter.ai/models
+(`:free` models cost nothing but rate-limit to ~50 requests/day without
+credits; `openrouter/free` auto-picks one). **Privacy warning: this edition
+sends your conversation text to the internet — for sensitive files use the
+Ollama edition, which keeps everything on your machine.**
 
 Every load result also carries a **digest** computed in Python at load time:
 per-speaker message/word counts with word shares, total size, average words

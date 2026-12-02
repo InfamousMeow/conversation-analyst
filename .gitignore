@@ -7,3 +7,4 @@ sessions/
 __pycache__/
 last_stream_debug.log
 openrouter_key.txt
+openrouter_model.txt

@@ -12,7 +12,10 @@ rem   2. Create a key at https://openrouter.ai/keys
 rem   3. Save the key as openrouter_key.txt in THIS folder
 rem      (the file must contain only the key, nothing else)
 rem   4. Pick a model at https://openrouter.ai/models (filter: free)
-rem      and put its ID below. "openrouter/free" auto-picks a free one.
+rem       and save its ID as openrouter_model.txt in THIS folder
+rem       (one line, just the ID, e.g. baidu/ernie-5.5-flash-preview:free).
+rem       That file survives re-downloads; editing this bat does not.
+rem       No model file = "openrouter/free" auto-picks a free one.
 rem ============================================================
 
 set JAN_BASE_URL=https://openrouter.ai/api/v1
@@ -25,6 +28,9 @@ if not exist openrouter_key.txt goto nokey
 set /p JAN_API_KEY=<openrouter_key.txt
 
 if "%JAN_API_KEY%"=="" goto nokey
+
+if exist openrouter_model.txt set /p JAN_MODEL=<openrouter_model.txt
+if "%JAN_MODEL%"=="" set JAN_MODEL=openrouter/free
 
 echo Using OpenRouter model: %JAN_MODEL%
 uv run python jan_gui.py

@@ -77,6 +77,9 @@ comes from the instructions, not from censorship settings).
 OpenAI-compatible API — no Ollama, no model download, much faster replies.
 Setup: create a key at openrouter.ai/keys, save it as `openrouter_key.txt`
 in the app folder (gitignored), pick a model ID from openrouter.ai/models
+and save it as `openrouter_model.txt` in the same folder (one line, just the
+ID — both files survive re-downloads, unlike edits to the bat; no model file
+means `openrouter/free` auto-picks one). **Privacy warning: this edition
 (`:free` models cost nothing but rate-limit to ~50 requests/day without
 credits; `openrouter/free` auto-picks one). **Privacy warning: this edition
 sends your conversation text to the internet — for sensitive files use the

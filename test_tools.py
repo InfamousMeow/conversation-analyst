@@ -288,6 +288,23 @@ async def run() -> None:
     )
     assert not bom_load["preview"][0]["text"].startswith("\ufeff"), bom_load["preview"][0]
 
+    # PDF loading: a real (tiny, two-page) PDF fixture with the same fictional
+    # Rowan/Sage garden chat. Text is extracted with pypdf, then parsed like a .txt.
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "discord-sample.pdf"), "rb") as handle:
+        pdf_bytes = handle.read()
+    pdf_load = await main.load_conversation_file(
+        file_id="f10", title="discord-sample.pdf", content_b64=base64.b64encode(pdf_bytes).decode(), mime_type="application/pdf"
+    )
+    assert pdf_load["format"] == "pdf", pdf_load
+    assert pdf_load["message_count"] == 7, pdf_load
+    assert pdf_load["speakers"] == ["Rowan", "Sage"], pdf_load["speakers"]
+    assert pdf_load["time_range"]["first"] == "2021-03-14 09:01", pdf_load["time_range"]
+    assert pdf_load["time_range"]["last"] == "2021-03-15 20:16", pdf_load["time_range"]
+    assert pdf_load["digest"]["per_speaker"]["Sage"]["messages"] == 3, pdf_load["digest"]
+    pdf_counts = await main.count_terms(dataset_id=pdf_load["dataset_id"], terms=["drainage"])
+    assert pdf_counts["terms"]["drainage"]["occurrences"] == 3, pdf_counts
+    assert pdf_counts["terms"]["drainage"]["per_speaker"] == {"Sage": 2, "Rowan": 1}, pdf_counts
+
     ranged = await main.count_terms(
         dataset_id=long_load["dataset_id"], terms=["note"], from_date="2026-02-01", to_date="2026-02-10"
     )

@@ -1,8 +1,9 @@
 [project]
 name = "conversation-analyst"
 version = "0.1.0"
-description = "Unflinching conversation analyst over Google Drive files (.txt, .html, .csv) with psychology, sociology and philosophy lenses."
+description = "Unflinching conversation analyst over Google Drive or local files (.txt, .html, .csv, .pdf) with psychology, sociology and philosophy lenses."
 requires-python = ">=3.12,<3.15"
 dependencies = [
     "mistralai-agents>=1.1.2,<1.2",
+    "pypdf>=7.2.0",
 ]

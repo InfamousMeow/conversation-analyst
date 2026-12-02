@@ -128,9 +128,9 @@ async def load_conversation_path(
     /,
     path: str,
 ) -> dict:
-    """Load a .txt, .html or .csv conversation file from this computer and return its structure and dataset_id."""
+    """Load a .txt, .md, .html, .csv or .pdf conversation file from this computer and return its structure and dataset_id."""
     lowered = path.lower()
-    if not lowered.endswith((".txt", ".md", ".html", ".htm", ".csv")):
+    if not lowered.endswith((".txt", ".md", ".html", ".htm", ".csv", ".pdf")):
         candidates = [
             path + ".txt",
             re.sub(r"(?<!\.)txt$", ".txt", path, flags=re.IGNORECASE),
@@ -140,16 +140,20 @@ async def load_conversation_path(
             path, lowered = found, found.lower()
         else:
             raise agents.ToolError(
-                f"'{path}' is not a .txt, .html or .csv file. The name may be missing a dot before the "
+                f"'{path}' is not a .txt, .md, .html, .csv or .pdf file. The name may be missing a dot before the "
                 "extension (e.g. 'messages_1 (2).txt'). Ask the user for the exact file name and path."
             )
     if not os.path.isfile(path):
         raise agents.ToolError(f"No file at '{path}'. Check the path, or ask the user where the file is.")
     with open(path, "rb") as handle:
         content = handle.read()
-    text = content.decode("utf-8", errors="replace")
+    if lowered.endswith(".pdf"):
+        text = main._extract_pdf_text(content)
+        mime = "application/pdf"
+    else:
+        text = content.decode("utf-8", errors="replace")
+        mime = "text/csv" if lowered.endswith(".csv") else "text/html" if lowered.endswith((".html", ".htm")) else "text/markdown" if lowered.endswith(".md") else "text/plain"
     title = os.path.basename(path)
-    mime = "text/csv" if lowered.endswith(".csv") else "text/html" if lowered.endswith((".html", ".htm")) else "text/markdown" if lowered.endswith(".md") else "text/plain"
     return await main._ingest(ctx, "local", title, mime, text)
 
 

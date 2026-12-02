@@ -1,10 +1,11 @@
 # conversation-analyst
 
 An unflinching conversation analyst built with the Mistral Agents SDK. It reads
-`.txt`, `.html` and `.csv` conversation files from your Google Drive (or attached
+`.txt`, `.html`, `.csv` and `.pdf` conversation files from your Google Drive (or attached
 — tab-separated `.txt` exports from Discord export tools are detected
 automatically by their header row, or by the standard Discord column order if
-the header is missing
+the header is missing; PDFs are read via their text layer with `pypdf`, so
+scanned/image-only PDFs can't be parsed
 directly in chat) and analyzes them through psychology, sociology, and philosophy
 lenses — with every number computed by fixed deterministic tools from your data.
 

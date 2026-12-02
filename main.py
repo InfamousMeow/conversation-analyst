@@ -353,15 +353,20 @@ async def load_conversation_file(
     ctx: agents.ToolCallbackContext,
     /,
     file_id: Annotated[str, Field(description="Google Drive file id from the connector's metadata tools.")],
-    title: Annotated[str, Field(description="The file's title, used to detect .txt/.html/.csv format.")],
+    title: Annotated[str, Field(description="The file's title, used to detect .txt/.html/.csv/.pdf format.")],
     content_b64: Annotated[str, Field(description="Base64 file content returned by download_file_content.")],
     mime_type: str = "",
 ) -> dict:
-    """Load a .txt, .html or .csv conversation file into memory and return its structure and dataset_id."""
+    """Load a .txt, .md, .html, .csv or .pdf conversation file into memory and return its structure and dataset_id."""
     try:
-        text = _decode(content_b64)
+        cleaned = re.sub(r"^data:[^;]+;base64,", "", content_b64.strip())
+        raw = base64.b64decode(cleaned, validate=False)
     except Exception:
         raise agents.ToolError("Could not decode the file content as base64. Download the file again.")
+    if (title or "").lower().endswith(".pdf") or "pdf" in (mime_type or "").lower():
+        text = _extract_pdf_text(raw)
+    else:
+        text = raw.decode("utf-8", errors="replace")
     return await _ingest(ctx, file_id, title, mime_type, text)
 
 
@@ -372,7 +377,7 @@ async def load_conversation_text(
     title: Annotated[str, Field(description="File name with extension, e.g. 'chat.txt' or 'log.csv', used to detect the format.")],
     content: Annotated[str, Field(description="The file's raw text content, as attached or pasted by the user.")],
 ) -> dict:
-    """Load a file attached or pasted directly in the chat (.txt, .html or .csv) and return its structure and dataset_id."""
+    """Load a file attached or pasted directly in the chat (.txt, .html, .csv; .pdf by path only) and return its structure and dataset_id."""
     if not content.strip():
         raise agents.ToolError(f"File '{title}' is empty.")
     return await _ingest(ctx, "attached", title, "", content)
@@ -451,6 +456,37 @@ def _render_transcript(messages: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _extract_pdf_text(data: bytes) -> str:
+    """Extract the text layer of a PDF, page by page, joined with newlines."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise agents.ToolError(
+            "PDF support needs the 'pypdf' package, which is not installed in this environment. "
+            "Run 'uv sync' in the project folder (the start bats do this automatically) or 'pip install pypdf'."
+        )
+    import io
+
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if getattr(reader, "is_encrypted", False):
+            raise agents.ToolError(
+                "This PDF is password-protected. Remove the password (re-save the PDF without one) and load it again."
+            )
+        pages = [(page.extract_text() or "") for page in reader.pages]
+    except agents.ToolError:
+        raise
+    except Exception as error:
+        raise agents.ToolError(f"Could not read this PDF ({type(error).__name__}). The file may be corrupted or a scanned image without a text layer.")
+    text = "\n".join(part for part in (page.strip() for page in pages) if part)
+    if not text.strip():
+        raise agents.ToolError(
+            "This PDF has no extractable text — it is probably a scan (pictures of pages, not text). "
+            "A text-based export (.txt, .html or .csv) is needed instead."
+        )
+    return text
+
+
 def _looks_like_binary_garbage(text: str) -> bool:
     sample = text[:4000]
     if not sample:
@@ -471,7 +507,9 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
         )
 
     lowered = (title or "").lower()
-    if lowered.endswith(".csv") or "csv" in mime_type:
+    if lowered.endswith(".pdf") or "pdf" in mime_type:
+        fmt, parsed = "pdf", {"messages": _parse_conversation(text), "rows": None, "columns": None, "numeric_columns": []}
+    elif lowered.endswith(".csv") or "csv" in mime_type:
         fmt, parsed = "csv", _load_csv(text)
     elif lowered.endswith((".html", ".htm")) or "html" in mime_type:
         fmt, parsed = "html", {"messages": _parse_conversation(_html_to_text(text)), "rows": None, "columns": None, "numeric_columns": []}

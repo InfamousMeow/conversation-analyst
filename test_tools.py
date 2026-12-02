@@ -39,6 +39,31 @@ DCE_TXT = """[31-Dec-25 11:59 PM] Jane: merry christmas eve!
 [01-Jan-26 12:03 AM] Jane: you stayed up too
 """
 
+# Discord-export-style TSV (tab-separated table with a header row). Fully fictional:
+# Rowan and Sage run a community garden and argue about the watering rota.
+TSV_HEADER = "channelId\tmessageId\tdate\tauthorId\tauthorUsername\tcontent\tattachments\treferenceMessageId\tapplication_id\tsticker_id"
+
+
+def _tsv_row(date: str, author: str, content: str, index: int) -> str:
+    return f"1234567890\t{900000000 + index}\t{date}\t{100 if author == 'Rowan' else 200}\t{author}\t{content}\t\t\t\t"
+
+
+TSV = "\n".join(
+    [
+        TSV_HEADER,
+        _tsv_row("3/14/2021, 9:01:29 AM", "Rowan", "did you water the beds yesterday", 1),
+        _tsv_row("3/14/2021, 9:02:02 AM", "Sage", "I did!! all six", 2),
+        _tsv_row("3/14/2021, 9:02:40 AM", "Rowan", "the tomato bed was dry this morning", 3),
+        _tsv_row("3/14/2021, 9:03:15 AM", "Sage", "thats the drainage, not the watering", 4),
+        _tsv_row("3/14/2021, 9:04:00 AM", "Rowan", "fine. sorry. I will fix the drainage then", 5),
+        _tsv_row("3/15/2021, 8:15:10 PM", "Sage", "drainage is fixed btw, you were right", 6),
+        _tsv_row("3/15/2021, 8:16:44 PM", "Rowan", "told you :P", 7),
+    ]
+) + "\n"
+
+# Same data with no header row (some export tools omit it).
+TSV_NO_HEADER = "\n".join(line for line in TSV.strip().splitlines()[1:]) + "\n"
+
 DCE_AUTHOR_LINE = """[31-Dec-25 11:59 PM] Jane
 merry christmas eve!
 [01-Jan-26 12:01 AM] John
@@ -313,6 +338,24 @@ async def run() -> None:
     assert ben["apologies"] == 1 and ana["apologies"] == 0, markers
     assert ana["you_pronouns"] >= 2, markers
     assert abs(sum(s["share_of_words"] for s in markers["per_speaker"].values()) - 1.0) < 1e-6
+
+    tsv_load = await main.load_conversation_file(
+        file_id="f9", title="discord-export-2021-part-01.txt", content_b64=base64.b64encode(TSV.encode()).decode(), mime_type="text/plain"
+    )
+    assert tsv_load["format"] == "tsv" and tsv_load["message_count"] == 7, tsv_load
+    assert tsv_load["speakers"] == ["Rowan", "Sage"], tsv_load
+    assert tsv_load["time_range"]["first"] == "2021-03-14 09:01" and tsv_load["time_range"]["last"] == "2021-03-15 20:16", tsv_load
+    assert tsv_load["parsed_as_conversation"] is True, tsv_load
+    assert tsv_load["digest"]["per_speaker"]["Rowan"]["messages"] == 4, tsv_load["digest"]
+    tsv_counts = await main.count_terms(dataset_id=tsv_load["dataset_id"], terms=["drainage"])
+    assert tsv_counts["terms"]["drainage"]["occurrences"] == 3, tsv_counts
+    assert tsv_counts["terms"]["drainage"]["per_speaker"] == {"Rowan": 1, "Sage": 2}, tsv_counts
+
+    tsv2_load = await main.load_conversation_file(
+        file_id="f10", title="discord-export-2021-part-02.txt", content_b64=base64.b64encode(TSV_NO_HEADER.encode()).decode(), mime_type="text/plain"
+    )
+    assert tsv2_load["format"] == "tsv" and tsv2_load["message_count"] == 7, tsv2_load
+    assert tsv2_load["speakers"] == ["Rowan", "Sage"], tsv2_load
 
     print("All tool tests passed.")
 

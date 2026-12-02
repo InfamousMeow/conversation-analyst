@@ -22,7 +22,7 @@ from mistralai import agents
 
 STORE: dict[tuple[str, str], dict] = {}
 
-SPEAKER_COLUMNS = {"speaker", "name", "from", "author", "user", "sender", "participant", "username"}
+SPEAKER_COLUMNS = {"speaker", "name", "from", "author", "user", "sender", "participant", "username", "authorusername"}
 MESSAGE_COLUMNS = {"message", "text", "content", "body", "msg", "utterance", "chat"}
 TIMESTAMP_COLUMNS = {"timestamp", "date", "time", "datetime", "sent", "sentat", "sent_time", "date_sent"}
 
@@ -257,8 +257,39 @@ def _parse_float(value: str) -> float | None:
         return None
 
 
-def _load_csv(text: str) -> dict:
-    reader = csv.DictReader(StringIO(text))
+def _detect_tsv(text: str) -> bool:
+    """True when a .txt file is really a tab-separated table (Discord export tools write TSV)."""
+    for line in text.splitlines()[:5]:
+        if "\t" not in line:
+            continue
+        cells = [c.strip().lower() for c in line.split("\t")]
+        if len(cells) < 3:
+            continue
+        has_speaker = any(c in SPEAKER_COLUMNS for c in cells)
+        has_message = any(c in MESSAGE_COLUMNS for c in cells)
+        if has_speaker and has_message:
+            return True
+        # headerless Discord-style TSV: channelId, messageId, date, authorId, authorUsername, content, ...
+        if len(cells) >= 6 and cells[2] and _parse_ts(cells[2]) is not None:
+            return True
+    return False
+
+
+def _load_tsv(text: str) -> dict:
+    """Parse a tab-separated export by reusing the CSV column mapper."""
+    first = next((line for line in text.splitlines()[:5] if "\t" in line), "")
+    header_cells = [c.strip().lower() for c in first.split("\t")]
+    has_header = any(c in SPEAKER_COLUMNS for c in header_cells) and any(c in MESSAGE_COLUMNS for c in header_cells)
+    if not has_header:  # synthesize the standard Discord-export header
+        count = len(first.split("\t"))
+        header = ["channel_id", "message_id", "date", "author_id", "authorusername", "content"]
+        header += [f"column_{i}" for i in range(6, count)]
+        text = "\t".join(header[:count]) + "\n" + text
+    return _load_csv(text, delimiter="\t")
+
+
+def _load_csv(text: str, delimiter: str = ",") -> dict:
+    reader = csv.DictReader(StringIO(text), delimiter=delimiter)
     rows = [dict(row) for row in reader]
     columns = list(reader.fieldnames or [])
     lowered = {column.lower().strip(): column for column in columns}
@@ -445,7 +476,10 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
     elif lowered.endswith((".html", ".htm")) or "html" in mime_type:
         fmt, parsed = "html", {"messages": _parse_conversation(_html_to_text(text)), "rows": None, "columns": None, "numeric_columns": []}
     else:
-        fmt, parsed = "txt", {"messages": _parse_conversation(text), "rows": None, "columns": None, "numeric_columns": []}
+        if _detect_tsv(text):
+            fmt, parsed = "tsv", _load_tsv(text)
+        else:
+            fmt, parsed = "txt", {"messages": _parse_conversation(text), "rows": None, "columns": None, "numeric_columns": []}
 
     dataset_id = _dataset_id(text.encode("utf-8"))
     record = {
@@ -486,7 +520,7 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
             result["full_text"] = _render_transcript(record["messages"])
             result["full_text_words"] = words
         result["digest"] = _digest(record["messages"])
-    if fmt == "csv":
+    if fmt in ("csv", "tsv"):
         result.update(
             row_count=len(record["rows"] or []),
             columns=record["columns"],

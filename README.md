@@ -123,7 +123,10 @@ interpretations" (Inference: lines) and "Other explanations" (Alternative:
 lines). Click an interpretation to expand the exact quoted wording that
 prompted it. A small red panda sits above the cards: asleep while connecting,
 alert while listening, tail swaying while thinking, ears flat when something
-went wrong. The default theme is deep plum with lavender panels, warm cream
+went wrong. The window is sized to fit your screen (Windows display scaling can
+make a fixed size overflow a laptop panel), the reading panel width adapts to
+the screen, and the panel scrolls with the mouse wheel when the cards run long.
+The default theme is deep plum with lavender panels, warm cream
 chat and a muted coral accent; the Theme menu also has orchid, midnight and
 paper. Font size defaults to 11 — set `GUI_FONT_SIZE` (e.g. to 13) in the
 bat script before launching for larger text, and `GUI_UPDATE_SECONDS` for

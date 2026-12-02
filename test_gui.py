@@ -28,6 +28,16 @@ class _StubObj:
         return _StubObj()
 
 
+class _RootStub(_StubObj):
+    """Stub root that answers the screen-size probes used to fit the window."""
+
+    def winfo_screenwidth(self):
+        return 1920
+
+    def winfo_screenheight(self):
+        return 1080
+
+
 class _StubMeta(type):
     def __call__(cls, *a, **k):
         return _StubObj()
@@ -60,7 +70,7 @@ import jan_gui
 
 def run() -> None:
     app = jan_gui.AnalystApp.__new__(jan_gui.AnalystApp)
-    jan_gui.AnalystApp.__init__(app, _StubObj())
+    jan_gui.AnalystApp.__init__(app, _RootStub())
 
     required = [
         "theme", "chat", "entry", "send_button", "save_button", "panel",

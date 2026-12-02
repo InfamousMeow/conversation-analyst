@@ -165,8 +165,14 @@ class AnalystApp:
             pass
 
         root.title(f"Conversation analyst — {jan_chat._server_name()}")
-        root.geometry("1180x720")
-        root.minsize(920, 540)
+        # fit the window to the actual screen (Windows display scaling can make a
+        # fixed 1180x720 wider than a laptop panel, cutting off the reading side)
+        screen_w = max(640, root.winfo_screenwidth())
+        screen_h = max(480, root.winfo_screenheight())
+        win_w = min(1180, screen_w - 40)
+        win_h = min(720, screen_h - 80)
+        root.geometry(f"{win_w}x{win_h}+{max(0, (screen_w - win_w) // 2)}+{max(0, (screen_h - win_h) // 2 - 10)}")
+        root.minsize(760, 480)
         root.protocol("WM_DELETE_WINDOW", self._close)
         self._build_menu()
         self._build_widgets()
@@ -233,7 +239,10 @@ class AnalystApp:
         self.hint = tk.Label(centre, text="Enter sends · Shift+Enter for a new line · /help for commands and examples", anchor="w", font=self.font_small)
         self.hint.grid(row=3, column=0, sticky="ew", pady=(6, 0))
 
-        self.panel = tk.Frame(body, width=320)
+        self.panel_width = max(250, min(320, int(self.root.winfo_screenwidth() * 0.25)))
+        self.card_wrap = self.panel_width - 80
+        self.quote_wrap = self.panel_width - 90
+        self.panel = tk.Frame(body, width=self.panel_width)
         self.panel.grid(row=0, column=1, sticky="nsew")
         self.panel.grid_propagate(False)
         self.panel.columnconfigure(0, weight=1)
@@ -243,9 +252,26 @@ class AnalystApp:
         self.panda_label = tk.Label(self.panel, text=STATUS_PANDA["connecting"], anchor="center", font=self.font_small)
         self.panda_label.grid(row=1, column=0, sticky="ew")
 
-        self.cards_holder = tk.Frame(self.panel)
-        self.cards_holder.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
-        self.cards_holder.rowconfigure(2, weight=1)
+        # scrollable reading panel: the cards must be reachable even when they
+        # overflow the window height
+        self.cards_canvas = tk.Canvas(self.panel, highlightthickness=0, bd=0)
+        self.cards_scroll = tk.Scrollbar(self.panel, orient="vertical", command=self.cards_canvas.yview)
+        self.cards_holder = tk.Frame(self.cards_canvas)
+        self.cards_canvas.create_window((0, 0), window=self.cards_holder, anchor="nw", tags="holder")
+        self.cards_canvas.configure(yscrollcommand=self.cards_scroll.set)
+        self.cards_canvas.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
+        self.cards_scroll.grid(row=2, column=1, sticky="ns", pady=(10, 0))
+        self.panel.rowconfigure(2, weight=1)
+        self.cards_holder.columnconfigure(0, weight=1)
+        self.cards_holder.bind(
+            "<Configure>",
+            lambda _event: self.cards_canvas.configure(scrollregion=self.cards_canvas.bbox("all")),
+        )
+        self.cards_canvas.bind(
+            "<Configure>",
+            lambda event: self.cards_canvas.itemconfigure("holder", width=event.width),
+        )
+        self.cards_canvas.bind_all("<MouseWheel>", self._on_panel_wheel)
 
         self.card_frames: list[tuple[tk.Frame, tk.Frame, tk.Label]] = []
         for row, title in enumerate(("What I noticed", "Possible interpretations", "Other explanations")):
@@ -254,6 +280,13 @@ class AnalystApp:
         self._fill_card(self.card_notice, ["Nothing yet — the analyst adds observations here as it reads."], None)
         self._fill_card(self.card_interp, ["Interpretations appear here once the analyst makes them, with confidence labels."], None)
         self._fill_card(self.card_alt, ["When the evidence is ambiguous, rival readings land here."], None)
+
+    def _on_panel_wheel(self, event) -> None:
+        """Wheel over the reading panel scrolls the cards; elsewhere, hands off."""
+        px, py = self.panel.winfo_rootx(), self.panel.winfo_rooty()
+        pw, ph = self.panel.winfo_width(), self.panel.winfo_height()
+        if px <= event.x_root <= px + pw and py <= event.y_root <= py + ph:
+            self.cards_canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
     def _make_card(self, title: str, row: int) -> tuple[tk.Frame, tk.Frame, tk.Label]:
         shadow = tk.Frame(self.cards_holder)
@@ -283,11 +316,11 @@ class AnalystApp:
             row = tk.Frame(content)
             row.grid(row=index, column=0, sticky="ew", pady=2)
             row.columnconfigure(0, weight=1)
-            label = tk.Label(row, text=f"· {text}", anchor="w", wraplength=240, justify="left", cursor="hand2", font=self.font_small)
+            label = tk.Label(row, text=f"· {text}", anchor="w", wraplength=self.card_wrap, justify="left", cursor="hand2", font=self.font_small)
             label.grid(row=0, column=0, sticky="ew")
             quote = quotes.get(index)
             if quote:
-                detail = tk.Label(row, text=f'    “{quote}”', anchor="w", wraplength=230, justify="left", font=self.font_quote)
+                detail = tk.Label(row, text=f'    “{quote}”', anchor="w", wraplength=self.quote_wrap, justify="left", font=self.font_quote)
                 detail.grid(row=1, column=0, sticky="ew", padx=(10, 0))
 
                 def toggle(event, detail=detail):
@@ -388,6 +421,8 @@ class AnalystApp:
         self.panda_canvas.configure(bg=t["panel_bg"])
         self.panda_label.configure(bg=t["panel_bg"], fg=t["panel_fg"])
         self.cards_holder.configure(bg=t["panel_bg"])
+        self.cards_canvas.configure(bg=t["panel_bg"])
+        self.cards_scroll.configure(troughcolor=t["panel_bg"], bg=t["border"], activebackground=t["accent"])
         for box, title_label, content in self.card_frames:
             box.master.configure(bg=t["shadow"])
             box.configure(bg=t["card_bg"])

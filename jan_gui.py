@@ -151,6 +151,7 @@ class AnalystApp:
         self.font_small = ("Segoe UI", max(8, self.font_size - 2))
         self.font_title = ("Segoe UI", max(9, self.font_size - 1), "bold")
         self.font_quote = ("Segoe UI", max(8, self.font_size - 2), "italic")
+        self.redact_rules = self._load_redact_rules()
         self.card_rows: list[list] = []
         self.panda_phase = 0
         self.panda_state = "connecting"
@@ -236,7 +237,10 @@ class AnalystApp:
         self.save_button = tk.Button(buttons, text="Save chat", width=11, relief="flat", cursor="hand2", command=self._on_save)
         self.save_button.pack(fill="x", pady=(6, 0))
 
-        self.hint = tk.Label(centre, text="Enter sends · Shift+Enter for a new line · /help for commands and examples", anchor="w", font=self.font_small)
+        self.hint_text = "Enter sends · Shift+Enter for a new line · /help for commands and examples"
+        if self.redact_rules:
+            self.hint_text += " · redaction ON"
+        self.hint = tk.Label(centre, text=self.hint_text, anchor="w", font=self.font_small)
         self.hint.grid(row=3, column=0, sticky="ew", pady=(6, 0))
 
         self.panel_width = max(250, min(320, int(self.root.winfo_screenwidth() * 0.25)))
@@ -336,6 +340,7 @@ class AnalystApp:
             note.grid(row=len(bodies), column=0, sticky="ew")
 
     def _update_cards(self, text: str) -> None:
+        text = self._redact(text)
         noticed, interpretations, alternatives = _extract_cards(text)
         quotes_i = {i: q for i, (_, q) in enumerate(interpretations) if q}
         quotes_a = {i: q for i, (_, q) in enumerate(alternatives) if q}
@@ -457,7 +462,47 @@ class AnalystApp:
     def _stamp(self) -> str:
         return time.strftime("%H:%M")
 
+    # ---- display redaction -------------------------------------------------
+
+    EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+    URL_RE = re.compile(r"https?://\S+|www\.\S+")
+
+    def _load_redact_rules(self, terms: list[str] | None = None) -> list[tuple[re.Pattern, str]]:
+        """Display-only masking: real names -> A, B, C... in the window, never in the analysis.
+
+        Active when redact_terms.txt exists next to the script (one term per line,
+        lines starting with # are comments) or JAN_REDACT=1. Emails and links are
+        always masked while redaction is on. The model itself still works on the
+        real text — only what is painted on screen is masked.
+        """
+        if terms is None:
+            terms = []
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "redact_terms.txt")
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    terms = [line.strip() for line in handle if line.strip() and not line.strip().startswith("#")]
+            except OSError:
+                pass
+            if not terms and os.environ.get("JAN_REDACT", "").strip() != "1":
+                return []
+        terms = [term for term in terms if term]
+        terms.sort(key=len, reverse=True)  # longer names first so substrings can't half-replace
+        rules: list[tuple[re.Pattern, str]] = []
+        for index, term in enumerate(terms):
+            replacement = chr(ord("A") + index) if index < 26 else f"[R{index + 1}]"
+            pattern = re.compile(r"(?<!\w)" + re.escape(term) + r"(?!\w)", re.IGNORECASE)
+            rules.append((pattern, replacement))
+        rules.append((self.EMAIL_RE, "[email]"))
+        rules.append((self.URL_RE, "[link]"))
+        return rules
+
+    def _redact(self, text: str) -> str:
+        for pattern, replacement in self.redact_rules:
+            text = pattern.sub(replacement, text)
+        return text
+
     def _append(self, kind: str, text: str) -> None:
+        text = self._redact(text)
         if kind != "assistant" and self._live_entry_id is not None:
             self._seal_live()
         self.chat.configure(state="normal")
@@ -506,7 +551,7 @@ class AnalystApp:
         self.chat.configure(state="normal")
         if self.chat.tag_ranges("live_text"):
             self.chat.delete("live_text.first", "live_text.last")
-        self.chat.insert("end", self._live_buffer, ("assistant", "live_text"))
+        self.chat.insert("end", self._redact(self._live_buffer), ("assistant", "live_text"))
         self.chat.tag_add("live_block", self._live_start, "end-1c")
         self.chat.see("end")
         self.chat.configure(state="disabled")
@@ -518,7 +563,7 @@ class AnalystApp:
             self.chat.delete("live_text.first", "live_text.last")
         self.chat.tag_remove("live_text", "1.0", "end")
         self.chat.tag_remove("live_block", "1.0", "end")
-        self.chat.insert("end", text + "\n\n", "assistant")
+        self.chat.insert("end", self._redact(text) + "\n\n", "assistant")
         self.chat.see("end")
         self.chat.configure(state="disabled")
         self._update_cards(text)

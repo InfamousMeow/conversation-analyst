@@ -138,6 +138,21 @@ paper. Font size defaults to 11 — set `GUI_FONT_SIZE` (e.g. to 13) in the
 bat script before launching for larger text, and `GUI_UPDATE_SECONDS` for
 the "still working" interval.
 
+### Display redaction (safe screenshots)
+
+Create `redact_terms.txt` in the app folder (gitignored, survives
+re-downloads; one term per line, `#` lines are comments) and the window masks
+those terms everywhere it paints text — chat, live streaming and the reading
+panel — replacing them in file order with `A`, `B`, `C`, … . Emails and links
+are masked automatically while redaction is on, and the hint bar shows
+"redaction ON". This is display-only: the analysis itself is untouched (the
+model still works on the real text and quotes stay verbatim underneath), and
+it does not un-send anything already sent to a cloud provider — load
+text you would not upload in the local Ollama edition. The local diagnostic
+file `last_stream_debug.log` intentionally records raw streaming text for
+debugging; delete it if you share the folder. Set `JAN_REDACT=1` to enable
+redaction with no term list (auto-masking only).
+
 ## Deploy (Mistral-managed)
 
 Push this repository to GitHub, then from the project directory:

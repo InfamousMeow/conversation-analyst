@@ -118,6 +118,17 @@ def run() -> None:
     # The final text replaces the live block and clears its state.
     app._replace_live("Final reply.")
     assert app._live_entry_id is None and app._live_buffer == ""
+
+    # Display redaction: terms -> A/B in file order, emails masked, whole words only.
+    app.redact_rules = app._load_redact_rules(terms=["Rowan", "Sage"])
+    masked = app._redact("Rowan told Sage: write me at rowan.garden@example.com")
+    assert masked == "A told B: write me at [email]", masked
+    app.redact_rules = app._load_redact_rules(terms=["amb"])
+    assert app._redact("the amber lamp, amb") == "the amber lamp, A", app._redact("the amber lamp, amb")
+    app.redact_rules = app._load_redact_rules(terms=[])
+    assert app._redact("nothing to hide") == "nothing to hide"
+    app.redact_rules = []
+
     print("All GUI smoke tests passed.")
 
 

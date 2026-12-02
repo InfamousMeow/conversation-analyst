@@ -129,6 +129,15 @@ def run() -> None:
     assert app._redact("nothing to hide") == "nothing to hide"
     app.redact_rules = []
 
+    # Daily-cap 429s must be told apart from per-minute 429s:
+    # waiting minutes cannot outlast a daily reset, so the auto-wait stands down.
+    assert jan_gui.AnalystApp._is_daily_limit(
+        "HTTP 429: Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day"
+    )
+    assert not jan_gui.AnalystApp._is_daily_limit("HTTP 429: Provider returned error")
+    assert jan_gui.AnalystApp._is_rate_limit("HTTP 429: Provider returned error")
+    assert not jan_gui.AnalystApp._is_daily_limit("") and not jan_gui.AnalystApp._is_rate_limit("")
+
     print("All GUI smoke tests passed.")
 
 

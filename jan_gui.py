@@ -828,6 +828,20 @@ class AnalystApp:
         lowered = (text or "").lower()
         return "429" in lowered or "rate limit" in lowered or "too many requests" in lowered
 
+    @staticmethod
+    def _is_daily_limit(text: str) -> bool:
+        """The provider's DAILY free-model budget: waiting minutes cannot fix it."""
+        lowered = (text or "").lower()
+        return "per-day" in lowered or "per day" in lowered or "daily" in lowered
+
+    DAILY_LIMIT_HELP = (
+        "[Turn failed: the provider's DAILY free-model budget is used up. "
+        "This resets on a daily cycle, so waiting minutes won't help and the auto-wait stood down. "
+        "Options: (1) wait for the daily reset, (2) add one-time credit on the provider for a much "
+        "larger daily budget, or (3) do the counting work in the local Ollama edition, which has no limits. "
+        "Files already loaded in this session are still safe.]"
+    )
+
     async def _attempt(self, message: str):
         timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
         max_retries = max(1, int(os.environ.get("JAN_RATE_LIMIT_RETRIES", "3")))
@@ -847,6 +861,10 @@ class AnalystApp:
                     self.q.put(("chat", "system", "↻ Interrupted the stuck turn — the session stays usable."))
                 return None
             except Exception as error:
+                if self._is_daily_limit(str(error)):
+                    self.q.put(("state", "idle"))
+                    self.q.put(("chat", "error", self.DAILY_LIMIT_HELP))
+                    return None
                 if self._is_rate_limit(str(error)) and attempt + 1 < max_retries:
                     self.q.put(("state", "thinking"))
                     self.q.put(("chat", "system", f"⏗ Rate-limited by the provider — waiting {int(wait_s)}s, then retrying (attempt {attempt + 2}/{max_retries}). Already-loaded files are safe."))
@@ -891,6 +909,8 @@ class AnalystApp:
         wait_s = max(5.0, float(os.environ.get("JAN_RATE_LIMIT_WAIT", "65")))
         while isinstance(state, jan_chat.agents.Failed) and retries_left > 0 and self._is_rate_limit(
             f"{getattr(state.error, 'code', '')} {getattr(state.error, 'message', '')}"
+        ) and not self._is_daily_limit(
+            f"{getattr(state.error, 'code', '')} {getattr(state.error, 'message', '')}"
         ):
             self.q.put(("state", "thinking"))
             self.q.put(("chat", "system", f"⏗ Rate-limited by the provider — waiting {int(wait_s)}s, then retrying. Already-loaded files are safe."))
@@ -910,7 +930,10 @@ class AnalystApp:
             case jan_chat.agents.Blocked():
                 self.q.put(("chat", "system", f"[Waiting on: {state.callbacks}]"))
             case jan_chat.agents.Failed(error=error):
-                self.q.put(("chat", "error", f"[Turn failed: {error.code} {error.message}]"))
+                if self._is_daily_limit(f"{error.code} {error.message}"):
+                    self.q.put(("chat", "error", self.DAILY_LIMIT_HELP))
+                else:
+                    self.q.put(("chat", "error", f"[Turn failed: {error.code} {error.message}]"))
             case _:
                 self.q.put(("chat", "system", f"[{type(state).__name__}]"))
         self.q.put(("state", "idle"))

@@ -165,6 +165,23 @@ files are never lost to a rate limit — they stay in memory for the session.
 If you hit the *daily* budget rather than the per-minute one, no retry helps:
 wait for the reset, or add one-time credit on the provider.
 
+## Forensic features
+
+- **`flag_anomalies`** — deterministic outlier detection over any loaded
+  conversation: daily-volume explosions, multi-day silence spikes, off-hours
+  (00:00–06:00) bursts, one-sided days, and copy-paste floods. Every finding
+  carries its counts, thresholds and sample message indices; anomalies are
+  leads, never proof.
+- **Evidence traceability** — `find_quotes` results carry `message_index`,
+  `speaker` and `timestamp`; `list_messages` pages carry stable `index`
+  fields, so any claim can be traced back to the exact record.
+- **Audit trail** — every tool call and result is appended to
+  `audit_log.jsonl` in the project folder (local only, gitignored): what ran,
+  with what arguments, and whether it errored. Opt out with `JAN_AUDIT=0`.
+- **Uncertainty discipline** — the analyst's instructions require conclusions
+  labelled confirmed / supported / uncertain / not established, a
+  finding-first summary, and Limitations + Next steps on investigations.
+
 ## Deploy (Mistral-managed)
 
 Push this repository to GitHub, then from the project directory:

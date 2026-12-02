@@ -198,6 +198,13 @@ async def run() -> None:
 
     quotes = await main.find_quotes(dataset_id=txt["dataset_id"], query="shut down", limit=2)
     assert quotes["total_matches"] == 1 and "shut down" in quotes["quotes"][0]["excerpt"], quotes
+    # Evidence traceability: every quote carries its record index, speaker and timestamp.
+    q = quotes["quotes"][0]
+    assert q["message_index"] == 2 and q["speaker"] == "Ana" and q["timestamp"] == "2026-01-05 09:21", q
+
+    listed = await main.list_messages(dataset_id=txt["dataset_id"], limit=3)
+    assert [m["index"] for m in listed["messages"]] == [0, 1, 2], listed
+    assert listed["messages"][2]["text"].startswith("Whatever?"), listed
 
     html = await main.load_conversation_file(
         file_id="f2", title="export.html", content_b64=base64.b64encode(HTML.encode()).decode(), mime_type="text/html"
@@ -304,6 +311,46 @@ async def run() -> None:
     pdf_counts = await main.count_terms(dataset_id=pdf_load["dataset_id"], terms=["drainage"])
     assert pdf_counts["terms"]["drainage"]["occurrences"] == 3, pdf_counts
     assert pdf_counts["terms"]["drainage"]["per_speaker"] == {"Sage": 2, "Rowan": 1}, pdf_counts
+
+    # --- flag_anomalies: deterministic outlier detection on a crafted month --
+    # Jan 1-14 quiet (4/day), Jan 15 explosion (40), Jan 17-18 silence,
+    # Jan 19 night burst (30 msgs 02:00-03:29), Jan 20 one-sided day (25x Ana),
+    # Jan 21 copy-paste flood (5x identical).
+    lines: list[str] = []
+
+    def _add(day: str, start_h: int, start_m: int, n: int, step_min: int, speakers: list[str], text_fn) -> None:
+        base = datetime(2026, int(day.split("-")[0]), int(day.split("-")[1]), start_h, start_m)
+        for k in range(n):
+            t = base + timedelta(minutes=step_min * k)
+            lines.append(f"[{t.strftime('%Y-%m-%d %H:%M')}] {speakers[k % len(speakers)]}: {text_fn(k)}")
+
+    quiet_speakers = ["Ana", "Ben"]
+    for d in range(1, 15):
+        _add(f"01-{d:02d}", 10, 0, 4, 5, quiet_speakers, lambda k: f"quiet day note {k}")
+    _add("01-15", 10, 0, 40, 1, ["Ana", "Ben"], lambda k: f"explosion message {k}")
+    _add("01-16", 10, 0, 4, 5, quiet_speakers, lambda k: f"aftermath {k}")
+    _add("01-19", 2, 0, 30, 3, ["Ana"], lambda k: f"night thought {k}")
+    _add("01-20", 10, 0, 25, 2, ["Ana"], lambda k: f"one sided point {k}")
+    _add("01-21", 9, 0, 5, 1, ["Ana"], lambda k: "i take it back")
+    anomaly_text = "\n".join(lines) + "\n"
+
+    anomalies = await main.load_conversation_file(
+        file_id="f11", title="anomalies.txt", content_b64=base64.b64encode(anomaly_text.encode()).decode()
+    )
+    flagged = await main.flag_anomalies(dataset_id=anomalies["dataset_id"])
+    types = {f["type"] for f in flagged["findings"]}
+    assert {"volume_explosion", "silence_spike", "off_hours_burst", "one_sided_day", "copy_paste_flood"} <= types, types
+    by_type = {f["type"]: f["evidence"] for f in flagged["findings"]}
+    assert by_type["volume_explosion"][0]["day"] == "2026-01-15", by_type["volume_explosion"]
+    assert by_type["volume_explosion"][0]["strength"] == 10.0, by_type["volume_explosion"]
+    assert by_type["silence_spike"][0]["from"].startswith("2026-01-16"), by_type["silence_spike"]
+    assert by_type["off_hours_burst"]["night_messages"] == 30, by_type["off_hours_burst"]
+    assert by_type["one_sided_day"][0]["dominant"] == "Ana" and by_type["one_sided_day"][0]["share"] == 1.0, by_type["one_sided_day"]
+    assert by_type["copy_paste_flood"][0]["count"] == 5 and by_type["copy_paste_flood"][0]["text"] == "i take it back", by_type["copy_paste_flood"]
+    assert flagged["scanned"] == 160, flagged["scanned"]
+    # Ranged run: restrict to the quiet fortnight and the anomalies disappear.
+    quiet = await main.flag_anomalies(dataset_id=anomalies["dataset_id"], from_date="2026-01-01", to_date="2026-01-14")
+    assert quiet["findings"] == [], quiet["findings"]
 
     ranged = await main.count_terms(
         dataset_id=long_load["dataset_id"], terms=["note"], from_date="2026-02-01", to_date="2026-02-10"

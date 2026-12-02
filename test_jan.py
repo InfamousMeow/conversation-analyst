@@ -49,11 +49,27 @@ async def run() -> None:
     provider = config.build_provider()
     assert provider is not None
 
-    # The local agent carries only the lean 7-tool set (speed: schemas live at
+    # Audit trail: tool calls/results land in audit_log.jsonl (local, gitignored)
+    # and JAN_AUDIT=0 switches the recorder off entirely.
+    import json as _json
+
+    with tempfile.TemporaryDirectory() as folder:
+        jan_chat.AUDIT_PATH = os.path.join(folder, "audit.jsonl")
+        jan_chat._audit("tool_call", turn_id="t1", tool="count_terms", arguments="{}")
+        with open(jan_chat.AUDIT_PATH, encoding="utf-8") as handle:
+            rec = _json.loads(handle.read().strip().splitlines()[-1])
+        assert rec["type"] == "tool_call" and rec["tool"] == "count_terms" and rec["turn_id"] == "t1", rec
+        os.environ["JAN_AUDIT"] = "0"
+        jan_chat._audit("tool_call", turn_id="t2", tool="x", arguments="{}")
+        assert not os.path.exists(os.path.join(folder, "audit2.jsonl"))
+        os.environ.pop("JAN_AUDIT", None)
+
+    # The local agent carries only the lean 8-tool set (speed: schemas live at
     # the front of the prompt, so every extra tool costs prefill time).
     expected = {
         "load_conversation_text", "load_conversation_path", "count_terms",
         "find_quotes", "list_messages", "activity_timeline", "linguistic_markers",
+        "flag_anomalies",
     }
     names = {tool.__name__ for tool in jan_chat.LOCAL_TOOLS}
     assert names == expected, names

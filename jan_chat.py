@@ -23,6 +23,7 @@ import statistics
 import sys
 import time
 import urllib.request
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -225,8 +226,11 @@ def _skills_discipline() -> str:
 
 _SKILLS_FALLBACK = """## Discipline
 - "Observation:" (quote/number/timestamp) vs "Inference (confidence):" (naming its evidence) vs "Alternative:" (a rival reading plus what would distinguish it), each on its own line.
+- Confidence vocabulary for inferences: confirmed / supported / uncertain / not established - and always say what evidence is missing before an uncertain claim becomes supported.
+- Lead substantive analyses with a one-to-two line FINDING (the takeaway first), then the evidence. End investigations with Limitations (what this data cannot show) and Next steps (the cheapest check that would settle the biggest open question).
+- Anchor every quoted claim: dataset_id, timestamp, and message_index from tool results where available. Never paraphrase a quote into evidence - quote it verbatim.
 - "REASONING:" before anything multi-step; end replies that did work with "TASK CHECK: DONE/PARTIAL/BLOCKED".
-- Load first; use the load result's digest for size, span and share numbers; counts for numbers, quotes for words, timeline for silence; never reload a file the session already has."""
+- Load first; use the load result's digest for size, span and share numbers; counts for numbers, quotes for words, timeline for silence; flag_anomalies for statistical outliers (explosions, silences, off-hours, one-sided days, floods); never reload a file the session already has. Anomalies are leads, not proof - each one still needs quotes and counts before it becomes a finding."""
 
 LOCAL_INSTRUCTIONS = LOCAL_INSTRUCTIONS.replace("{{SKILLS}}", _skills_discipline() or _SKILLS_FALLBACK)
 
@@ -238,6 +242,7 @@ LOCAL_TOOLS = (
     main.list_messages,
     main.activity_timeline,
     main.linguistic_markers,
+    main.flag_anomalies,
 )
 
 
@@ -264,10 +269,32 @@ _spin = {"width": 0}
 _turn_stats = {"calls": 0, "errors": 0, "last": None}
 _active_turn = {"id": None}
 
+AUDIT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audit_log.jsonl")
+
+
+def _audit(entry_type: str, **fields) -> None:
+    """Append one line to the local audit trail (audit_log.jsonl, gitignored).
+    Records which tools ran, with what arguments and whether they errored, so any
+    finding can later be traced back to the queries that produced it.
+    Opt out with JAN_AUDIT=0. The file never leaves this machine."""
+    if os.environ.get("JAN_AUDIT", "1") == "0":
+        return
+    try:
+        record = {"ts": datetime.now().isoformat(timespec="seconds"), "type": entry_type, **fields}
+        with open(AUDIT_PATH, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
 
 def _track_turn(event) -> None:
     if isinstance(event, agents.TurnStarted) and event.turn_id:
         _active_turn["id"] = event.turn_id
+        _audit("turn_started", turn_id=event.turn_id)
+    elif isinstance(event, agents.EntryAdded) and isinstance(event.entry, agents.ToolCallEntry):
+        _audit("tool_call", turn_id=event.turn_id, tool=event.entry.name, arguments=str(event.entry.arguments)[:500])
+    elif isinstance(event, agents.EntryCompleted) and isinstance(event.entry, agents.ToolResultEntry):
+        _audit("tool_result", turn_id=event.turn_id, tool=event.entry.name, is_error=bool(event.entry.is_error))
 
 
 async def interrupt_active_turn(session, turn_id: str | None = None) -> bool:

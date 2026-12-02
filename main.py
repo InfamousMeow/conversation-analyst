@@ -685,16 +685,28 @@ async def find_quotes(
             f'{m["speaker"]} [{m["timestamp"]}]: {m["text"]}' if m.get("timestamp") else f'{m["speaker"]}: {m["text"]}'
             for m in filtered
         ]
+        # Range-relative message index per quote, so findings can be traced
+        # back to the exact record (same indexing list_messages pages over).
+        quote_meta = [
+            {"message_index": i, "speaker": m["speaker"], "timestamp": m.get("timestamp", "")}
+            for i, m in enumerate(filtered)
+        ]
     needle = query.lower()
     if len(query.split()) > 6:
         raise agents.ToolError(
             f"Query '{query}' is too long for a text search ({len(query.split())} words). find_quotes matches literal text only; "
             "search for a short word or phrase, or use list_messages to read the messages and choose quotes yourself."
         )
-    matches = [line for line in source if needle in line.lower()]
+    matches = [(i, line) for i, line in enumerate(source) if needle in line.lower()]
+    quotes = []
+    for i, line in matches[:limit]:
+        quote = {"excerpt": line[:400]}
+        if record["messages"] is not None:
+            quote.update(quote_meta[i])
+        quotes.append(quote)
     return {
         "total_matches": len(matches),
-        "quotes": [{"excerpt": m[:400]} for m in matches[:limit]],
+        "quotes": quotes,
     }
 
 
@@ -786,6 +798,134 @@ def _humanize_gap(seconds: float) -> str:
 
 
 @agents.tool(model_access="direct")
+async def flag_anomalies(
+    ctx: agents.ToolCallbackContext,
+    /,
+    dataset_id: str,
+    from_date: Annotated[str | None, Field(description="Only analyse messages on/after this date, YYYY-MM-DD.")] = None,
+    to_date: Annotated[str | None, Field(description="Only analyse messages on/before this date, YYYY-MM-DD.")] = None,
+) -> dict:
+    """Flag statistically unusual patterns in a loaded conversation: volume explosions, unusually long silences, off-hours bursts, one-sided days, and copy-paste floods. Deterministic counts with explicit thresholds - evidence only, never interpretation."""
+    record = _get(ctx.session.id, dataset_id)
+    if record["messages"] is None:
+        raise agents.ToolError("flag_anomalies works on conversation content, not CSV columns.")
+    messages = _date_filter(record["messages"], from_date, to_date, record["title"])
+    times = sorted(
+        (t, i, m["speaker"], m["text"])
+        for i, m in enumerate(messages)
+        if (t := _parse_ts(m.get("timestamp")))
+    )
+    if len(times) < 10:
+        return {
+            "findings": [],
+            "scanned": len(messages),
+            "note": "Fewer than 10 dated messages in range; anomaly detection needs more data to be meaningful.",
+        }
+
+    findings: list[dict] = []
+
+    # --- Daily-volume explosions -------------------------------------------
+    per_day: dict[str, list] = {}
+    for t, i, sp, txt in times:
+        per_day.setdefault(t.strftime("%Y-%m-%d"), []).append((t, i, sp, txt))
+    day_counts = {day: len(items) for day, items in per_day.items()}
+    median_day = statistics.median(sorted(day_counts.values()))
+    explosion_floor = max(4 * median_day, median_day + 25, 15)
+    explosions = [
+        {
+            "day": day,
+            "messages": n,
+            "times_median_day": median_day,
+            "strength": round(n / median_day, 1) if median_day else None,
+            "sample_indices": [it[1] for it in per_day[day][:3]],
+        }
+        for day, n in sorted(day_counts.items())
+        if n > explosion_floor
+    ]
+    if explosions:
+        findings.append({"type": "volume_explosion", "evidence": explosions})
+
+    # --- Silence spikes (gaps far longer than typical) ---------------------
+    gaps = []
+    for (t0, i0, _, _), (t1, _, _, _) in zip(times, times[1:]):
+        gaps.append(((t1 - t0).total_seconds() / 3600.0, t0, t1, i0))
+    if gaps:
+        gap_hours = sorted(g[0] for g in gaps)
+        median_gap = statistics.median(gap_hours)
+        # 24h floor: in daily-chat data an overnight gap is the norm, not an
+        # anomaly - only multi-day silences are worth a flag.
+        silence_floor = max(4 * median_gap, 24.0)
+        silences = [
+            {"from": t0.strftime("%Y-%m-%d %H:%M"), "to": t1.strftime("%Y-%m-%d %H:%M"), "hours": round(h, 1), "times_median_gap": round(median_gap, 2)}
+            for h, t0, t1, _ in sorted(gaps, reverse=True)[:5]
+            if h > silence_floor
+        ]
+        if silences:
+            findings.append({"type": "silence_spike", "evidence": silences})
+
+    # --- Off-hours bursts (00:00-05:59) ------------------------------------
+    night = [(t, i, sp) for t, i, sp, _ in times if t.hour < 6]
+    night_share = len(night) / len(times)
+    if night_share >= 0.15 and len(night) >= 20:
+        night_days: dict[str, int] = {}
+        for t, _, _ in night:
+            night_days[t.strftime("%Y-%m-%d")] = night_days.get(t.strftime("%Y-%m-%d"), 0) + 1
+        findings.append(
+            {
+                "type": "off_hours_burst",
+                "evidence": {
+                    "night_messages": len(night),
+                    "share_of_all": round(night_share, 3),
+                    "top_nights": sorted(night_days.items(), key=lambda kv: -kv[1])[:5],
+                },
+            }
+        )
+
+    # --- One-sided days ----------------------------------------------------
+    one_sided = []
+    for day, items in sorted(per_day.items()):
+        if len(items) < 20:
+            continue
+        tally: dict[str, int] = {}
+        for _, _, sp, _ in items:
+            tally[sp] = tally.get(sp, 0) + 1
+        top_sp, top_n = max(tally.items(), key=lambda kv: kv[1])
+        if top_n / len(items) >= 0.9:
+            one_sided.append({"day": day, "messages": len(items), "dominant": top_sp, "share": round(top_n / len(items), 3), "sample_indices": [it[1] for it in items[:3]]})
+    if one_sided:
+        findings.append({"type": "one_sided_day", "evidence": one_sided})
+
+    # --- Copy-paste floods (same speaker, identical text, same day) --------
+    floods = []
+    for day, items in sorted(per_day.items()):
+        tally: dict[tuple[str, str], list[int]] = {}
+        for _, i, sp, txt in items:
+            tally.setdefault((sp, txt), []).append(i)
+        for (sp, txt), idxs in tally.items():
+            if len(idxs) >= 4:
+                floods.append({"day": day, "speaker": sp, "text": txt[:120], "count": len(idxs), "sample_indices": idxs[:3]})
+    if floods:
+        findings.append({"type": "copy_paste_flood", "evidence": floods[:10]})
+
+    return {
+        "findings": findings,
+        "scanned": len(messages),
+        "dated": len(times),
+        "range": {
+            "first": times[0][0].strftime("%Y-%m-%d %H:%M"),
+            "last": times[-1][0].strftime("%Y-%m-%d %H:%M"),
+        },
+        "thresholds": {
+            "volume_explosion": f"day count > max(4 x median {median_day}, median+25, 15)",
+            "silence_spike": f"gap hours > max(4 x median gap {round(median_gap, 2) if gaps else 'n/a'}, 24)",
+            "off_hours_burst": "night (00-06h) share >= 0.15 and >= 20 messages",
+            "one_sided_day": "day with >= 20 messages and one speaker >= 90%",
+            "copy_paste_flood": "same speaker, identical text, >= 4 in one day",
+        },
+    }
+
+
+@agents.tool(model_access="direct")
 async def list_messages(
     ctx: agents.ToolCallbackContext,
     /,
@@ -807,8 +947,8 @@ async def list_messages(
         "offset": offset,
         "returned": len(window),
         "messages": [
-            {"speaker": m["speaker"], "timestamp": m.get("timestamp", ""), "text": m["text"][:500]}
-            for m in window
+            {"index": offset + i, "speaker": m["speaker"], "timestamp": m.get("timestamp", ""), "text": m["text"][:500]}
+            for i, m in enumerate(window)
         ],
     }
 

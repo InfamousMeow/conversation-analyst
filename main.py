@@ -456,6 +456,20 @@ def _render_transcript(messages: list[dict]) -> str:
     return "\n".join(lines)
 
 
+_PDF_PAGE_ARTIFACT = re.compile(
+    r"^\s*(?:Discord\s+export\s+)?Page\s+\d+(?:\s*(?:of|/)\s*\d+)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_pdf_page_artifacts(text: str) -> str:
+    """Drop page-footer lines ('Page 12', 'Discord export Page 3 of 40') that
+    PDF exports repeat on every page - otherwise the parser reads them as
+    messages or even speaker names."""
+    kept = [line for line in text.splitlines() if not _PDF_PAGE_ARTIFACT.match(line)]
+    return "\n".join(kept)
+
+
 def _extract_pdf_text(data: bytes) -> str:
     """Extract the text layer of a PDF, page by page, joined with newlines."""
     try:
@@ -479,6 +493,7 @@ def _extract_pdf_text(data: bytes) -> str:
     except Exception as error:
         raise agents.ToolError(f"Could not read this PDF ({type(error).__name__}). The file may be corrupted or a scanned image without a text layer.")
     text = "\n".join(part for part in (page.strip() for page in pages) if part)
+    text = _strip_pdf_page_artifacts(text)
     if not text.strip():
         raise agents.ToolError(
             "This PDF has no extractable text — it is probably a scan (pictures of pages, not text). "

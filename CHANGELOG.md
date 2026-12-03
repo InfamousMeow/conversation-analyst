@@ -4,6 +4,16 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-04 — quote check: live-session regression pinned
+
+- The owner's real session hit the exact false positive the span fix (PR #3)
+  removed: `uses "you" at 36.91 per 1,000 words ... "Mayhaps"` — the old regex
+  matched from the closing quote of the short quoted word `"you"` to the
+  opening quote of `"Mayhaps"` and flagged the sentence's linguistic_markers
+  statistics as a memory-spliced quote. test_jan.py now carries that exact
+  sentence as a regression test; the current anchored regex extracts only the
+  real quote. No behaviour change — this pins the fix so it cannot regress.
+
 ## 2026-12-04 — voice: warm surface, FINDING first
 
 - **The Voice block now names the register instead of banning one.** The old

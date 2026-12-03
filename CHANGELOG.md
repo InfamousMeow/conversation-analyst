@@ -4,6 +4,18 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-04 — markdown in the chat panel
+
+- **PANDA's replies now render instead of showing raw markup:** headings come
+  through as bold larger text, `**bold**`, `*italic*` and `` `code` `` are
+  styled, `-` bullets become proper indented dots, `>` quotes are indented
+  italics, `---` rules draw a divider, and the stats tables line up in aligned
+  columns (monospace, separator rows dropped). During streaming the text shows
+  plain for speed and snaps to the formatted version the moment the reply
+  finishes. Saved chats and the reading-panel cards still keep the exact raw
+  text — only the display changed. Inline underscores inside words
+  (`message_index`) are never mistaken for italics.
+
 ## 2026-12-03 — the PANDA release
 
 - **Quote provenance (anti-hallucination guard):** ends "memory splicing" — the

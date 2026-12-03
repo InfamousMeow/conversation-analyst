@@ -267,6 +267,32 @@ def run() -> None:
     app._replace_live("Final reply.")
     assert app._live_entry_id is None and app._live_buffer == ""
 
+    # Markdown rendering: PANDA's replies arrive as markdown, so the chat
+    # panel formats them instead of showing raw markup. Parser-level checks.
+    segs = jan_gui._md_segments(
+        "## Timeline\n\nObservation: **524 days** and `find_quotes`.\n\n"
+        "| | Messages |\n|---|---|\n| Amber | 2,293 |\n| B | 1,868 |\n\n"
+        "- bullet one\n- bullet **bold** two\n\n> quoted line\n\n---\n\n"
+        "plain *ital* and message_index stays intact\n"
+    )
+    joined = "".join(s for s, _ in segs)
+    assert any("Timeline" in s and t == ("md_h2",) for s, t in segs), segs
+    assert any("524 days" in s and "md_bold" in t for s, t in segs), segs
+    assert any("find_quotes" in s and "md_code" in t for s, t in segs), segs
+    assert any("Amber" in s and t == ("md_table",) for s, t in segs), segs
+    assert any(t == ("md_list",) for s, t in segs), segs
+    assert any("quoted line" in s and "md_quote" in t for s, t in segs), segs
+    assert any(t == ("md_hr",) for s, t in segs), segs
+    # Inline underscores inside words are never read as italic markers.
+    assert any("message_index stays intact" in s and not t for s, t in segs), segs
+    # Table separator rows disappear; markup markers are consumed, not printed.
+    assert "---" not in joined and "**" not in joined and "## " not in joined, joined[:200]
+
+    # The app paths stay crash-free on markdown-rich replies (headless stubs).
+    app._append("assistant", "# Heading\n\n**bold** line\n\n- item one")
+    app._replace_live("## Done\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+    assert app._live_entry_id is None and app._live_buffer == ""
+
     # Display redaction: terms -> A/B in file order, emails masked, whole words only.
     app.redact_rules = app._load_redact_rules(terms=["Rowan", "Sage"])
     masked = app._redact("Rowan told Sage: write me at rowan.garden@example.com")

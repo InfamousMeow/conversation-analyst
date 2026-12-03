@@ -28,6 +28,7 @@ CREAM = (246, 220, 200)
 WHITE = (255, 255, 255)
 CHOC = (62, 39, 35)
 BLUSH = (233, 130, 130)
+BLUSH_DEEP = (198, 100, 96)
 TONGUE = (226, 132, 128)
 OUTLINE = CHOC
 S = 0.82  # overall scale: the panda stays comfortably inside the frame
@@ -51,12 +52,16 @@ def _ear(d: ImageDraw.ImageDraw, cx: float, cy: float, direction: int, flop: flo
     d.polygon(inner, fill=CHOC)
 
 
-def _spiral(d: ImageDraw.ImageDraw, cx: float, cy: float, r: float, colour=BLUSH) -> None:
-    """Swirly blush: a small spiral drawn from arcs of decreasing radius."""
-    steps = [(r, 180, 330), (r * 0.66, 150, 330), (r * 0.36, 120, 320), (r * 0.15, 90, 300)]
-    for i, (rr, a0, a1) in enumerate(steps):
-        off = i * 0  # concentric arcs give the swirl read at small sizes
-        d.arc((cx - rr, cy - rr, cx + rr, cy + rr), start=a0 + off, end=a1, fill=colour, width=3)
+def _spiral(d: ImageDraw.ImageDraw, cx: float, cy: float, r: float, colour=BLUSH_DEEP) -> None:
+    """Swirly blush: a true archimedean spiral polyline so the swirl reads even
+    at sprite size (concentric arcs aliased into a plain oval at small radii)."""
+    pts = []
+    for i in range(61):
+        t = i / 60.0
+        ang = math.pi * 2 * 1.6 * t + math.pi * 0.75
+        rad = r * (1.0 - 0.82 * t)
+        pts.append((cx + rad * math.cos(ang), cy + rad * math.sin(ang)))
+    d.line(pts, fill=colour, width=2, joint="curve")
 
 
 def _glasses(d: ImageDraw.ImageDraw, hx: float, hy: float, look=(0.0, 0.0),
@@ -93,10 +98,11 @@ def _glasses(d: ImageDraw.ImageDraw, hx: float, hy: float, look=(0.0, 0.0),
 
 
 def _brows(d: ImageDraw.ImageDraw, hx: float, hy: float) -> None:
-    """White round eyebrow circles above the glasses."""
-    r = 7 * S
+    """White round eyebrow circles above the glasses (size matched to the eyes,
+    close enough to sit visibly between the glasses tops and the hairline)."""
+    r = 9 * S
     for cx in (hx - EYE_DX, hx + EYE_DX):
-        d.ellipse((cx - r, hy - 40 * S - r, cx + r, hy - 40 * S + r), fill=WHITE, outline=OUTLINE, width=2)
+        d.ellipse((cx - r, hy - 34 * S - r, cx + r, hy - 34 * S + r), fill=WHITE, outline=OUTLINE, width=2)
 
 
 def _nose_mouth(d: ImageDraw.ImageDraw, hx: float, hy: float, mouth: str = "smile") -> None:

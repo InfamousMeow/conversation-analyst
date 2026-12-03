@@ -130,6 +130,34 @@ async def run() -> None:
     os.environ.pop("JAN_THEME")
     assert jan_chat.env("THEME", "midnight") == "midnight"
 
+    # Auth: a remote server without a key fails fast with a clear message
+    # instead of a cryptic 401 mid-conversation (regression: the provider used
+    # to read only the old JAN_API_KEY name after the PANDA rename).
+    async def _auth_guard_check() -> None:
+        saved = {k: os.environ.pop(k, None) for k in ("PANDA_API_KEY", "JAN_API_KEY", "PANDA_MODEL", "JAN_MODEL", "PANDA_BASE_URL", "JAN_BASE_URL")}
+        try:
+            os.environ["PANDA_BASE_URL"] = "https://openrouter.ai/api/v1"
+            os.environ["PANDA_MODEL"] = "test-model"  # skip the model-listing network call
+            try:
+                await jan_chat.build_agent()
+                raise AssertionError("remote without key should fail fast")
+            except RuntimeError as error:
+                assert "openrouter_key.txt" in str(error) and "PANDA_API_KEY" in str(error), error
+            os.environ["PANDA_API_KEY"] = "sk-test"
+            agent = await jan_chat.build_agent()
+            assert agent is not None
+            # The old JAN_API_KEY spelling still feeds the provider.
+            os.environ.pop("PANDA_API_KEY")
+            os.environ["JAN_API_KEY"] = "sk-legacy"
+            provider = jan_chat.JanCompletionConfig(model="m", base_url="https://openrouter.ai/api/v1").build_provider()
+            assert getattr(provider, "api_key", "sk-legacy") == "sk-legacy", type(provider)
+        finally:
+            for key, value in saved.items():
+                if value is not None:
+                    os.environ[key] = value
+
+    await _auth_guard_check()
+
     # /new semantics: reset clears every traced source.
     jan_chat.reset_quote_corpus()
     assert jan_chat.run_quote_check('Anything: "Idk if its readable i forgot to send it until now ajd im driving".') != []

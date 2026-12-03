@@ -35,6 +35,12 @@ conversation analyst, with the red panda as its mascot.
 - **Old panda art preserved:** `panda_skins/` keeps the previous art style as a
   ready-to-use PNG skin set (`classic`) next to the current one (`chibi`) —
   see `panda_skins/README.md`.
+- **Fix — OpenRouter sign-in (401 "Missing Authentication header"):** the
+  completion provider was still reading the old `JAN_API_KEY` name only, so the
+  renamed `PANDA_API_KEY` was ignored and cloud requests went out with no real
+  key. The provider now resolves `PANDA_API_KEY` (old spelling still honoured),
+  and a remote server without a key fails fast at startup with instructions
+  instead of a cryptic 401 mid-conversation.
 
 ## 2026-12-02 — forensics, file formats and speed
 

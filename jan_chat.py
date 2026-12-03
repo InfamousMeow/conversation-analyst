@@ -122,12 +122,14 @@ class JanCompletionConfig(CompletionConfigBase):
     type: Literal["jan_local"] = "jan_local"
     model: str = "jan-model"
     base_url: str = "http://localhost:1337/v1"
-    api_key_env_var: str = "JAN_API_KEY"
+    api_key_env_var: str = "PANDA_API_KEY"
     context_window: int = 32_768
 
     def build_provider(self) -> CompletionProvider:
+        # env() resolves PANDA_API_KEY first and still honours the older
+        # JAN_API_KEY spelling; local servers ignore the key entirely.
         return OpenAICompletionProvider(
-            api_key=os.environ.get(self.api_key_env_var, "jan"),
+            api_key=env("API_KEY", "jan"),
             model=self.model,
             base_url=self.base_url,
         )
@@ -261,6 +263,13 @@ LOCAL_TOOLS = (
 async def build_agent() -> agents.Agent:
     base_url = env("BASE_URL", "http://localhost:1337/v1")
     api_key = env("API_KEY", "jan")
+    remote = "localhost" not in base_url and "127.0.0.1" not in base_url
+    if remote and (not api_key or api_key == "jan"):
+        raise RuntimeError(
+            "no API key for the remote server. Save your key as openrouter_key.txt "
+            "in the program folder (start-gui-openrouter.bat does this for you), "
+            "or set the PANDA_API_KEY environment variable."
+        )
     model = env("MODEL") or _choose_model(_list_models(base_url, api_key))
     context_window = int(env("CONTEXT_WINDOW", "32768"))
     config = JanCompletionConfig(model=model, base_url=base_url, context_window=context_window)

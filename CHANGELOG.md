@@ -1,0 +1,78 @@
+# Changelog — conversation-analyst (PANDA)
+
+Every upgrade to the agent gets an entry here, newest first. PANDA stands for
+**P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
+conversation analyst, with the red panda as its mascot.
+
+## 2026-12-03 — the PANDA release
+
+- **Quote provenance (anti-hallucination guard):** ends "memory splicing" — the
+  failure where a long session reconstructs plausible-looking quotes from
+  scrollback and presents them as verbatim. After every turn, each quoted string
+  must trace to a tool result, a pasted message, or an already-verified quote;
+  anything else prints a `[quote check]` warning naming the suspects. Opt out
+  with `PANDA_QUOTE_CHECK=0`. Works in CLI and GUI; quote-check events are
+  audited; anti-splicing rules added to the agent's instructions.
+- **Right-click copy on the reading panel:** card lines and quotes are plain
+  labels, so right-click any line, quote or card for *Copy this text / this
+  card / all three cards* — taken from exactly what is displayed (already
+  redacted). The panda flashes "copied to clipboard :3".
+- **Red panda redesign:** one pose per situation — Resting (curled ball) while
+  connecting, Listening, Thinking (paw under chin, thought dots), Working
+  (clipboard + progress line naming the current tool step), Oops (head tilt,
+  flopped ear, friendly "?"), Success (brief bounce), Reading (holds your
+  file). Status is never carried by the drawing alone: every pose pairs with a
+  text label. A **Stop** button next to Send interrupts the running turn,
+  keeps everything found, and skips auto-recovery. Below 900 px the panda
+  collapses into its status label so the chat keeps the room.
+- **Chibi art restyle** (per reference art): oversized round head, big shiny
+  eyes with glints, tiny nose, pink blush, dark-tipped ears (perked / twitch /
+  flopped variants), cream cheeks and muzzle, cream-and-dark striped tail
+  curled around the feet. Ear and resting-ball fixes from review.
+- **The program is now called PANDA:** window title, banners, greeting, speaker
+  tags, bat files and README. Settings moved to `PANDA_*` environment names —
+  the older `JAN_*` spellings still work, so nothing breaks.
+- **Old panda art preserved:** `panda_skins/` keeps the previous art style as a
+  ready-to-use PNG skin set (`classic`) next to the current one (`chibi`) —
+  see `panda_skins/README.md`.
+
+## 2026-12-02 — forensics, file formats and speed
+
+- **PDF support:** `.pdf` exports load via their text layer (encrypted and
+  scanned PDFs get clear errors).
+- **PDF page-footer filter:** "Discord export Page N (of M)" footers no longer
+  parsed as messages or speaker names.
+- **TSV Discord-export support:** tab-separated exports (with header or the
+  standard headerless column order) route through the CSV column mapper —
+  previously message text was misread as speaker names.
+- **Forensic upgrade:** new `flag_anomalies` tool (volume explosions, silence
+  spikes, off-hours bursts, one-sided days, copy-paste floods);
+  `find_quotes`/`list_messages` carry message indexes; local audit trail
+  (`audit_log.jsonl`, `PANDA_AUDIT=0` to opt out); confirmed/supported/uncertain
+  confidence vocabulary; finding-first summaries with Limitations + Next steps.
+- **Display redaction:** `redact_terms.txt` (or `PANDA_REDACT=1`) masks listed
+  terms as A/B/C everywhere the window paints text — for safe screenshots.
+- **Rate limits handled:** per-minute 429s auto-wait and retry (announced
+  in-chat); daily free-model budget 429s fail fast with the real options.
+- **Window fit + scroll:** the window fits the screen (display scaling no
+  longer cuts the reading panel off) and the cards scroll.
+- **Voice rules:** plain-language explanations like a friend, rigour kept in
+  the counts and quotes; replies stay in the user's language.
+- **Speed:** warm-up turn at startup pays the prompt prefill behind the
+  connecting panda; reply cap 1500 → 900 tokens; lean 7-tool set; load-time
+  digest computed in Python (no round trips); context back to 16384.
+- **Streaming avalanche fix (take two):** the live reply block is deleted by
+  tag, stale duplicate deltas ignored, ticker lines never interrupt a
+  streaming reply.
+- **Model setup:** uncensored variant built properly from `Modelfile.uncensored`
+  (`USE_UNCENSORED=1`); OpenRouter cloud edition (`start-gui-openrouter.bat`);
+  model choice survives re-downloads via `openrouter_model.txt`.
+
+## 2026-12-01 — stability and setup
+
+- GUI startup crash fixes; headless GUI smoke test (`test_gui.py`) so widget
+  crashes are caught without a display.
+- Turn watchdog raised to 1200s for the Ollama bats (deep analysis runs long on
+  CPU); context restored to 16384.
+- `.env` removed from the repo and ignored; user-local files (theme, sessions)
+  ignored instead of tracked.

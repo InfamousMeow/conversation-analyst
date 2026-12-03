@@ -1,18 +1,19 @@
-"""Privacy edition of the conversation analyst, powered by a local Jan server.
+"""PANDA (Prompt ANd Answer) - the privacy edition of the conversation analyst,
+powered by a local model server.
 
-The model runs on your PC via Jan's local API server (Jan -> Settings -> Local
-API server -> Start; default http://localhost:1337/v1). Conversation files are
-read from your disk. Nothing leaves your machine.
+The model runs on your PC via a local API server (Jan -> Settings -> Local API
+server -> Start; default http://localhost:1337/v1 - or Ollama on port 11434).
+Conversation files are read from your disk. Nothing leaves your machine.
 
 Run:  uv run python jan_chat.py
-Optional environment variables:
-  JAN_MODEL          model id as shown in Jan (default: first loaded model)
-  JAN_BASE_URL       Jan's API root (default: http://localhost:1337/v1)
-  JAN_API_KEY        any non-empty string (Jan ignores it; default "jan")
-  JAN_CONTEXT_WINDOW context window of the loaded model in tokens (default 32768)
-  JAN_THEME          interface colour theme: midnight, amber, rose, forest, mono
-  JAN_HEARTBEAT_SECONDS seconds between 'still thinking' beats, 0 disables (default 20)
-  JAN_TURN_SECONDS    cancel a turn that has run this long with no result, 0 disables (default 600)
+Optional environment variables (PANDA_*; the older JAN_* spellings still work):
+  PANDA_MODEL          model id as shown in the server (default: first loaded model)
+  PANDA_BASE_URL       server API root (default: http://localhost:1337/v1)
+  PANDA_API_KEY        any non-empty string (local servers ignore it; default "jan")
+  PANDA_CONTEXT_WINDOW context window of the loaded model in tokens (default 32768)
+  PANDA_THEME          interface colour theme: midnight, amber, rose, forest, mono
+  PANDA_HEARTBEAT_SECONDS seconds between 'still thinking' beats, 0 disables (default 20)
+  PANDA_TURN_SECONDS    cancel a turn that has run this long with no result, 0 disables (default 600)
 """
 
 import asyncio
@@ -36,6 +37,15 @@ import main
 
 os.system("")
 
+
+def env(name: str, default: str | None = None) -> str | None:
+    """Read a program setting: PANDA_<NAME> first, the older JAN_<NAME> spelling still honoured."""
+    value = os.environ.get(f"PANDA_{name}")
+    if value is None:
+        value = os.environ.get(f"JAN_{name}", default)
+    return value
+
+
 RESET = "\033[0m"
 THEMES = {
     "midnight": {"accent": "\033[96m", "dim": "\033[90m", "error": "\033[91m", "ok": "\033[92m"},
@@ -48,7 +58,7 @@ _THEME_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "theme.tx
 
 
 def _load_theme() -> dict:
-    name = os.environ.get("JAN_THEME", "").strip().lower()
+    name = env("THEME", "").strip().lower()
     if not name and os.path.isfile(_THEME_FILE):
         with open(_THEME_FILE, encoding="utf-8") as handle:
             name = handle.read().strip().lower()
@@ -68,12 +78,12 @@ def _paint(text: str, color: str) -> str:
 
 
 def _server_name() -> str:
-    base = os.environ.get("JAN_BASE_URL", "http://localhost:1337/v1")
+    base = env("BASE_URL", "http://localhost:1337/v1")
     return "Ollama local" if "11434" in base else "Jan local"
 
 
 def _banner(model: str) -> str:
-    lines = [f"Conversation analyst \u00b7 {_server_name()}", f"model: {model}"]
+    lines = [f"PANDA - conversation analyst \u00b7 {_server_name()}", f"model: {model}"]
     width = max(len(line) for line in lines) + 4
     top = "\u250c" + "\u2500" * width + "\u2510"
     body = "\n".join(f"\u2502  {line.ljust(width - 2)}\u2502" for line in lines)
@@ -188,6 +198,7 @@ LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical 
 - After the numbers, speculate boldly: motives, fears, attachment needs, status moves, power plays — label as inference, anchor each to a quote or number, follow the evidence including unflattering conclusions about the user.
 - 'preamble'/'unknown' speakers are file artifacts (notes, headers, media placeholders), never people; mention them only as context about the file.
 - NEVER write dialogue, scenarios, or 'hypothetical examples' as if from the file; every quote must come verbatim from a tool result in this conversation, in quotation marks. A claim without a quote is an opinion, not an analysis.
+- QUOTE PROVENANCE: never reconstruct a quote from memory of earlier turns ('memory splicing' — the default failure of long sessions). Reuse a quote only if it is visible in a tool result in front of you; otherwise re-pull it with find_quotes/list_messages first. A 0-match sweep proves absence only — it never licenses replacement quotes. If the harness prints a [quote check] warning, treat those quotes as unverified: re-pull or drop them and say which you did.
 
 ## Critical method
 - For any argument: name the claims, reasons, assumptions, and open questions.
@@ -229,6 +240,7 @@ _SKILLS_FALLBACK = """## Discipline
 - Confidence vocabulary for inferences: confirmed / supported / uncertain / not established - and always say what evidence is missing before an uncertain claim becomes supported.
 - Lead substantive analyses with a one-to-two line FINDING (the takeaway first), then the evidence. End investigations with Limitations (what this data cannot show) and Next steps (the cheapest check that would settle the biggest open question).
 - Anchor every quoted claim: dataset_id, timestamp, and message_index from tool results where available. Never paraphrase a quote into evidence - quote it verbatim.
+- Never reconstruct a quote from memory of earlier turns. Reuse a quote only when it is visible in a tool result in front of you; otherwise re-pull it first (find_quotes/list_messages). A 0-match sweep proves absence only - replacement quotes need their own tool results. Treat a [quote check] warning as unverified quotes: re-pull or drop them, and say which.
 - "REASONING:" before anything multi-step; end replies that did work with "TASK CHECK: DONE/PARTIAL/BLOCKED".
 - Load first; use the load result's digest for size, span and share numbers; counts for numbers, quotes for words, timeline for silence; flag_anomalies for statistical outliers (explosions, silences, off-hours, one-sided days, floods); never reload a file the session already has. Anomalies are leads, not proof - each one still needs quotes and counts before it becomes a finding."""
 
@@ -247,12 +259,12 @@ LOCAL_TOOLS = (
 
 
 async def build_agent() -> agents.Agent:
-    base_url = os.environ.get("JAN_BASE_URL", "http://localhost:1337/v1")
-    api_key = os.environ.get("JAN_API_KEY", "jan")
-    model = os.environ.get("JAN_MODEL") or _choose_model(_list_models(base_url, api_key))
-    context_window = int(os.environ.get("JAN_CONTEXT_WINDOW", "32768"))
+    base_url = env("BASE_URL", "http://localhost:1337/v1")
+    api_key = env("API_KEY", "jan")
+    model = env("MODEL") or _choose_model(_list_models(base_url, api_key))
+    context_window = int(env("CONTEXT_WINDOW", "32768"))
     config = JanCompletionConfig(model=model, base_url=base_url, context_window=context_window)
-    suffix = os.environ.get("JAN_PROMPT_SUFFIX")
+    suffix = env("PROMPT_SUFFIX")
     if suffix is None and "qwen3" in model.lower():
         suffix = "\n/no_think"
     return agents.Agent(
@@ -277,7 +289,7 @@ def _audit(entry_type: str, **fields) -> None:
     Records which tools ran, with what arguments and whether they errored, so any
     finding can later be traced back to the queries that produced it.
     Opt out with JAN_AUDIT=0. The file never leaves this machine."""
-    if os.environ.get("JAN_AUDIT", "1") == "0":
+    if env("AUDIT", "1") == "0":
         return
     try:
         record = {"ts": datetime.now().isoformat(timespec="seconds"), "type": entry_type, **fields}
@@ -295,6 +307,105 @@ def _track_turn(event) -> None:
         _audit("tool_call", turn_id=event.turn_id, tool=event.entry.name, arguments=str(event.entry.arguments)[:500])
     elif isinstance(event, agents.EntryCompleted) and isinstance(event.entry, agents.ToolResultEntry):
         _audit("tool_result", turn_id=event.turn_id, tool=event.entry.name, is_error=bool(event.entry.is_error))
+        result = event.entry
+        if result.structured_content:
+            full = json.dumps(result.structured_content, ensure_ascii=False)
+        else:
+            full = " ".join(getattr(block, "text", "") for block in result.content)
+        remember_quote_source(full)
+
+
+# ---------------------------------------------------------------------------
+# Quote provenance — the deterministic guard against "memory splicing".
+#
+# Failure mode observed in long sessions: the model reconstructs plausible
+# quotes from scrollback instead of re-pulling them, presents them as verbatim
+# with indexes and timestamps, and even "verifies" replacements the same way.
+#
+# Guard: every quoted string in a completed reply must be traceable to (a) a
+# tool result from this session, (b) a message the user pasted, or (c) a quote
+# that already passed this check. Anything else is flagged after the turn so
+# the user knows which quotes to re-pull and compare against the raw file.
+# PANDA_QUOTE_CHECK=0 disables it (old JAN_QUOTE_CHECK spelling still honoured).
+# ---------------------------------------------------------------------------
+
+_QUOTE_CORPUS_MAX_CHARS = 2_000_000
+_QUOTE_CORPUS: list[str] = []
+_QUOTE_SPAN_RE = re.compile(r'["\u201c\u201d]([^"\u201c\u201d\n]{8,600})["\u201c\u201d]')
+_ELLIPSIS_RE = re.compile(r"\s*(?:\.{2,}|\u2026)\s*")
+
+
+def reset_quote_corpus() -> None:
+    """Forget all traced quote sources (used by /new and /load: fresh memory, fresh corpus)."""
+    _QUOTE_CORPUS.clear()
+
+
+def remember_quote_source(text: str) -> None:
+    """Register text as a legitimate quote source (tool result or pasted message)."""
+    if text and text.strip():
+        _QUOTE_CORPUS.append(_norm_text(text))
+        while sum(len(part) for part in _QUOTE_CORPUS) > _QUOTE_CORPUS_MAX_CHARS and len(_QUOTE_CORPUS) > 1:
+            _QUOTE_CORPUS.pop(0)
+
+
+def _norm_text(text: str) -> str:
+    text = text.replace("\u201c", '"').replace("\u201d", '"').replace("\u201e", '"')
+    text = text.replace("\u2019", "'").replace("\u2018", "'")
+    text = text.replace("\u2014", "-").replace("\u2013", "-")
+    return re.sub(r"\s+", " ", text).casefold().strip()
+
+
+def _quoted_fragments(text: str) -> list[tuple[str, str]]:
+    """Extract (normalized, original) fragments from every quoted string in a reply.
+    Quoted spans are split on ellipses so 'quote part one ... part two' is checked
+    part by part; fragments under 3 words or 12 characters are ignored as noise."""
+    without_code = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for span in _QUOTE_SPAN_RE.findall(without_code):
+        for piece in _ELLIPSIS_RE.split(span):
+            piece = piece.strip()
+            if len(piece.split()) >= 3 and len(piece) >= 12:
+                normalized = _norm_text(piece)
+                if normalized and normalized not in seen:
+                    seen.add(normalized)
+                    pairs.append((normalized, piece))
+    return pairs
+
+
+def run_quote_check(text: str) -> list[str]:
+    """Return the original wording of quoted fragments that trace to no known source.
+    Fragments that DO trace are added to the corpus, so restating an already
+    verified quote in a later turn stays clean while a fabricated one never enters."""
+    if env("QUOTE_CHECK", "1") == "0":
+        return []
+    corpus = " \n ".join(_QUOTE_CORPUS)
+    missing: list[str] = []
+    for normalized, original in _quoted_fragments(text):
+        if normalized in corpus:
+            continue
+        missing.append(original)
+    return missing
+
+
+def quote_check_warning(missing: list[str]) -> str:
+    shown = "\n".join(f'  ? {" ".join(quote.split())[:160]}' for quote in missing[:8])
+    more = f"\n  ... and {len(missing) - 8} more" if len(missing) > 8 else ""
+    return (
+        f"[quote check] {len(missing)} quoted string(s) in that reply trace to no tool result, "
+        f"pasted message, or earlier verified quote from this session:\n{shown}{more}\n"
+        "These may be reconstructed from scrollback ('memory splicing') rather than real. "
+        "Re-pull them with find_quotes/list_messages and compare against the raw file before "
+        "treating them as verbatim; move them to findings only if the re-pull confirms them. "
+        "PANDA_QUOTE_CHECK=0 disables this check.]"
+    )
+
+
+def _report_quote_check(text: str) -> None:
+    missing = run_quote_check(text)
+    _audit("quote_check", missing=len(missing), samples=[" ".join(q.split())[:120] for q in missing[:5]])
+    if missing:
+        print(_paint("\n" + quote_check_warning(missing), THEME["error"]), flush=True)
 
 
 async def interrupt_active_turn(session, turn_id: str | None = None) -> bool:
@@ -431,7 +542,7 @@ def recovery_message_for(state) -> str | None:
 
 
 def auto_recover_enabled() -> bool:
-    return os.environ.get("JAN_AUTO_RECOVER", "1") not in {"0", "false", "no"}
+    return env("AUTO_RECOVER", "1") not in {"0", "false", "no"}
 
 
 def _safe_name(name: str) -> str:
@@ -462,8 +573,8 @@ def _list_transcripts() -> list[str]:
 
 
 async def _run_turn(session, message: str, turn_times: list[float]):
-    update_every = float(os.environ.get("JAN_UPDATE_SECONDS", "60"))
-    timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
+    update_every = float(env("UPDATE_SECONDS", "60"))
+    timeout = float(env("TURN_SECONDS", "600"))
     started = time.monotonic()
     run_task = asyncio.create_task(session.run(message, on_event=_on_event))
     next_update = started + update_every
@@ -521,6 +632,7 @@ async def chat() -> None:
             session = await agent.start_session()
             transcript = []
             turn_times.clear()
+            reset_quote_corpus()
             print(_paint("Fresh session started — memory cleared. Load any file again before quoting it.", THEME["ok"]))
             continue
         if message == "/themes":
@@ -574,6 +686,7 @@ async def chat() -> None:
             transcript = [e for e in loaded if isinstance(e, dict) and e.get("role") in {"user", "assistant"}]
             await session.cancel()
             session = await agent.start_session()
+            reset_quote_corpus()
             restored = []
             for entry in transcript[-40:]:
                 restored.append(f"{entry.get('role', '?')}: {str(entry.get('text', ''))[:4000]}")
@@ -601,6 +714,7 @@ async def chat() -> None:
                     print(f"[{type(state).__name__}]")
             continue
         transcript.append({"role": "user", "text": message})
+        remember_quote_source(message)
         _turn_stats.update(calls=0, errors=0, last=None)
         state = await _run_turn(session, message, turn_times)
         if state is None:
@@ -624,6 +738,7 @@ async def chat() -> None:
         match state:
             case agents.Completed(text=text):
                 if text:
+                    _report_quote_check(text)
                     transcript.append({"role": "assistant", "text": text})
                 else:
                     print(_paint("[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']", THEME["error"]))

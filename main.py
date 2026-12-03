@@ -8,6 +8,7 @@ questions with real numbers computed from the loaded data.
 import base64
 import csv
 import hashlib
+import json
 import os
 import re
 import statistics
@@ -204,6 +205,85 @@ class _TextExtractor(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._skip_depth == 0:
             self.chunks.append(data)
+
+
+_IG_SCRIPT_RE = re.compile(r"<script[^>]*type=\"application/json\"[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL)
+
+
+_MOJIBAKE_RUN = re.compile(r"[\u0080-\u00ff]+")
+
+
+def _ig_unmojibake(value: str) -> str:
+    """Repair Instagram's double-encoded text (UTF-8 bytes read as Latin-1).
+
+    Instagram exports write 'café' as the literal characters 'cafÃ©'. Re-encoding
+    to Latin-1 and decoding as UTF-8 reverses that. Repair is applied per run of
+    high-bytes so a message mixing real emoji/typography with mojibake still
+    gets its text fixed; a run that isn't actually mojibake (e.g. a lone 'ï' in
+    'naïve') fails to decode as UTF-8 and is kept as-is. Real emoji arrive as
+    correct surrogate-pair escapes and are never touched.
+    """
+    if not value or not _MOJIBAKE_RUN.search(value):
+        return value
+
+    def _fix(match: re.Match) -> str:
+        run = match.group(0)
+        try:
+            return run.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            return run
+
+    return _MOJIBAKE_RUN.sub(_fix, value)
+
+
+def _parse_instagram_html(raw: str) -> list[dict] | None:
+    """Parse an Instagram 'Download your information' message file (message_N.html).
+
+    These files are not a chat log in HTML clothing - the whole conversation is
+    one JSON blob inside <script type="application/json">, with participant
+    names, millisecond timestamps, share/media entries and the export's
+    signature Latin-1 mojibake. Returns parsed messages, or None when the file
+    is not Instagram-shaped (ordinary HTML logs fall through to the generic
+    tag-stripper). When several JSON blobs exist, the one with the most
+    messages wins.
+    """
+    best: list[dict] | None = None
+    for blob in _IG_SCRIPT_RE.findall(raw):
+        try:
+            data = json.loads(blob)
+        except ValueError:
+            continue
+        entries = data.get("messages") if isinstance(data, dict) else None
+        if not isinstance(entries, list) or not entries:
+            continue
+        parsed: list[dict] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            speaker = _ig_unmojibake(str(entry.get("sender_name", ""))).strip() or "unknown"
+            ts_ms = entry.get("timestamp_ms")
+            timestamp = ""
+            if isinstance(ts_ms, (int, float)) and not isinstance(ts_ms, bool):
+                timestamp = datetime.fromtimestamp(ts_ms / 1000).strftime("%Y-%m-%d %H:%M")
+            if entry.get("is_unsent"):
+                text = "[message unsent]"
+            elif entry.get("is_geoblocked_for_viewer"):
+                text = "[unavailable in your region]"
+            elif isinstance(entry.get("content"), str):
+                text = entry["content"]
+            elif isinstance(entry.get("share"), dict):
+                share = entry["share"]
+                text = _ig_unmojibake(str(share.get("share_text") or share.get("link") or "")) or "[shared content]"
+            elif "call_history" in entry:
+                text = "[call]"
+            elif "media" in entry or "photos" in entry or "videos" in entry or "audio_files" in entry or "gif" in entry or "sticker" in entry:
+                text = "[media attachment]"
+            else:
+                text = "[non-text message]"
+            parsed.append({"speaker": speaker, "text": _ig_unmojibake(text), "timestamp": timestamp})
+        if best is None or len(parsed) > len(best):
+            best = parsed
+    return best
 
 
 def _html_to_text(raw: str) -> str:
@@ -527,7 +607,11 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
     elif lowered.endswith(".csv") or "csv" in mime_type:
         fmt, parsed = "csv", _load_csv(text)
     elif lowered.endswith((".html", ".htm")) or "html" in mime_type:
-        fmt, parsed = "html", {"messages": _parse_conversation(_html_to_text(text)), "rows": None, "columns": None, "numeric_columns": []}
+        instagram = _parse_instagram_html(text)
+        if instagram:
+            fmt, parsed = "instagram_html", {"messages": instagram, "rows": None, "columns": None, "numeric_columns": []}
+        else:
+            fmt, parsed = "html", {"messages": _parse_conversation(_html_to_text(text)), "rows": None, "columns": None, "numeric_columns": []}
     else:
         if _detect_tsv(text):
             fmt, parsed = "tsv", _load_tsv(text)

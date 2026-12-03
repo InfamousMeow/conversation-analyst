@@ -4,6 +4,23 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-05 — Instagram exports read properly: message_N.html support
+
+- **The gap:** Instagram's "Download your information" message files
+  (`message_1.html`, `message_2.html`, …) are not a chat log in HTML clothing —
+  the whole conversation is one JSON blob inside `<script type="application/json">`,
+  with millisecond timestamps, share/media/unsent entries, and Instagram's
+  signature double-encoded text ('cafÃ©' for 'café'). The generic HTML path
+  stripped the tags and fed raw JSON to the line-guesser: one giant "unknown"
+  message, no speakers, no timeline.
+- **Fix:** real Instagram files are detected and parsed directly — speakers,
+  datetimes, mojibake repaired per-run (so messages mixing real emoji with
+  broken accents still come out right), share links kept as `[shared content]`
+  with their text, unsent/media/call entries kept in the timeline as
+  placeholders instead of vanishing. Ordinary HTML logs fall through to the
+  old generic path untouched. Format reports as `instagram_html`.
+- Regression test with a faithful `message_1.html` fixture (mojibake, share,
+  unsent, media) added to `test_tools.py`.
 ## 2026-12-05 — the reasoning-model fix: sessions stop dying after the first tool call
 
 - **The bug:** on OpenRouter reasoning models (e.g. `radixark/daisyrose-27b`, the

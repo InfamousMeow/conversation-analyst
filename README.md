@@ -10,7 +10,9 @@ directly in chat) and analyzes them through psychology, sociology, and philosoph
 lenses — with every number computed by fixed deterministic tools from your data.
 
 The local edition is called **PANDA** — **P**rompt **ANd** **A**nswer (p-and-a) —
-with the red panda in the corner of the window as its mascot.
+with the red panda in the corner of the window as its mascot. Every upgrade to
+the agent is listed in [CHANGELOG.md](CHANGELOG.md) (newest first), and older
+panda art styles are kept ready-to-use in `panda_skins/`.
 
 ## Capabilities
 
@@ -147,11 +149,13 @@ next to Send halts the running turn — everything already found stays in
 memory and you can redirect it or say "continue". On windows narrower than
 900 px the panda drawing collapses into its status label so the chat keeps
 the room. Want a different panda? Drop your own PNGs next to the app (or in
-a `panda/` folder): `panda_resting.png`, `panda_listening.png`,
+a `panda/` folder) — both naming styles work, the state name (`panda_idle.png`)
+or the art name (`panda_listening.png`): `panda_resting.png`,
 `panda_thinking.png`, `panda_working.png`, `panda_oops.png`,
 `panda_success.png`, `panda_reading.png`, or one `panda.png` for every pose
 (around 180×130 px). `fixtures/panda_poses_preview.png` shows the seven
-drawn poses. The window is sized to fit your screen (Windows display scaling can
+drawn poses, and `panda_skins/` keeps the older art styles as ready-to-use
+PNG sets. The window is sized to fit your screen (Windows display scaling can
 make a fixed size overflow a laptop panel), the reading panel width adapts to
 the screen, and the panel scrolls with the mouse wheel when the cards run long.
 The default theme is deep plum with lavender panels, warm cream

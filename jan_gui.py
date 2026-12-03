@@ -147,15 +147,18 @@ PANDA_POSE_DRAWERS = {
 }
 
 
-def _panda_specific_image(pose: str) -> str | None:
-    """Path of a pose-specific custom PNG, if the user dropped one in."""
+def _panda_specific_image(pose: str, alias: str = "") -> str | None:
+    """Path of a pose-specific custom PNG, if the user dropped one in. Accepts
+    both the state name (panda_idle.png) and the art name (panda_listening.png)."""
     base = os.path.dirname(os.path.abspath(__file__))
-    for candidate in (
-        os.path.join(base, "panda", f"panda_{pose}.png"),
-        os.path.join(base, f"panda_{pose}.png"),
-    ):
-        if os.path.isfile(candidate):
-            return candidate
+    names = [pose] + ([alias] if alias and alias != pose else [])
+    for name in names:
+        for candidate in (
+            os.path.join(base, "panda", f"panda_{name}.png"),
+            os.path.join(base, f"panda_{name}.png"),
+        ):
+            if os.path.isfile(candidate):
+                return candidate
     return None
 
 
@@ -230,7 +233,7 @@ class AnalystApp:
         self._stop_requested = False
         self.panda_images: dict[str, object] = {}
         for _pose in PANDA_POSES:
-            _path = _panda_specific_image(_pose)
+            _path = _panda_specific_image(_pose, PANDA_POSE_DRAWERS.get(_pose, "").replace("_panda_", ""))
             if _path:
                 try:
                     self.panda_images[_pose] = tk.PhotoImage(file=_path)

@@ -4,6 +4,7 @@ Catches runtime crashes (missing helpers, attribute-order bugs) that py_compile 
 Run: uv run python test_gui.py
 """
 
+import os
 import sys
 import types
 
@@ -231,6 +232,18 @@ def run() -> None:
     assert "What I noticed:" in everything and "another quoted phrase" in everything, everything
     # A click on empty panel space yields at most the all-cards entry, never a crash.
     assert app._copy_targets(None)[0][0] == "Copy all three cards"
+
+    # PNG overrides resolve under both naming styles: state name (panda_idle.png)
+    # and art name (panda_listening.png), in the app folder or a panda/ subfolder.
+    for name in ("panda_idle.png", "panda/panda_listening.png"):
+        os.makedirs(os.path.dirname(name), exist_ok=True) if "/" in name else None
+        with open(name, "wb") as handle:
+            handle.write(b"png")
+        try:
+            assert jan_gui._panda_specific_image("idle", "listening") == os.path.abspath(name), name
+        finally:
+            os.remove(name)
+    assert jan_gui._panda_specific_image("idle", "listening") is None
 
     app._animate_panda()
     app._send()

@@ -147,9 +147,28 @@ PANDA_POSE_DRAWERS = {
 }
 
 
+def _active_panda_skin() -> str:
+    """Name of the active panda skin (a folder under panda_skins/).
+    PANDA_SKIN env var wins; otherwise panda_skin.txt next to this file; otherwise
+    'amber' (the owner's hand-drawn designs). Empty file or 'none' = drawn art only."""
+    skin = os.environ.get("PANDA_SKIN", "") or ""
+    if not skin:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "panda_skin.txt")
+        try:
+            with open(path, encoding="utf-8") as handle:
+                skin = handle.read().strip()
+        except OSError:
+            skin = ""
+    skin = skin or "amber"
+    return "" if skin.lower() in ("none", "off", "drawn") else skin
+
+
 def _panda_specific_image(pose: str, alias: str = "") -> str | None:
-    """Path of a pose-specific custom PNG, if the user dropped one in. Accepts
-    both the state name (panda_idle.png) and the art name (panda_listening.png)."""
+    """Path of a pose-specific custom PNG, if one is available. Lookup order:
+    1. files the user dropped in (repo folder or panda/ subfolder) — these win;
+    2. the active skin folder (panda_skins/<skin>/, see panda_skin.txt).
+    Accepts both the state name (panda_idle.png) and the art name
+    (panda_listening.png)."""
     base = os.path.dirname(os.path.abspath(__file__))
     names = [pose] + ([alias] if alias and alias != pose else [])
     for name in names:
@@ -159,6 +178,12 @@ def _panda_specific_image(pose: str, alias: str = "") -> str | None:
         ):
             if os.path.isfile(candidate):
                 return candidate
+    skin = _active_panda_skin()
+    if skin:
+        for name in names:
+            candidate = os.path.join(base, "panda_skins", skin, f"panda_{name}.png")
+            if os.path.isfile(candidate):
+                return candidate
     return None
 
 
@@ -166,6 +191,11 @@ def _panda_shared_image() -> str | None:
     """Path of a single custom PNG used for every pose (panda.png)."""
     base = os.path.dirname(os.path.abspath(__file__))
     for candidate in (os.path.join(base, "panda", "panda.png"), os.path.join(base, "panda.png")):
+        if os.path.isfile(candidate):
+            return candidate
+    skin = _active_panda_skin()
+    if skin:
+        candidate = os.path.join(base, "panda_skins", skin, "panda.png")
         if os.path.isfile(candidate):
             return candidate
     return None

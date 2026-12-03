@@ -203,6 +203,123 @@ def _extract_cards(text: str) -> tuple[list[str], list[tuple[str, str | None]], 
     return noticed, interpretations, alternatives
 
 
+# ---- markdown rendering (chat panel) --------------------------------------
+# PANDA writes markdown (headings, bold, tables, lists) but the chat widget
+# showed the raw markup. The parser below turns a reply into (text, tags)
+# segments the Text widget can insert with formatting; it is pure-python so it
+# can be tested without a display. Inline styles: **bold**, __bold__, *italic*,
+# _italic_ (word-bounded), `code`. Blocks: # headings, - / * bullets, numbered
+# lists, > quotes, | tables |, --- rules and ``` fences.
+
+_MD_TOKEN_RE = re.compile(
+    r"(`[^`\n]+`)"                 # code
+    r"|(\*\*[^*\n]+\*\*)"          # bold
+    r"|(__[^_\n]+__)"              # bold
+    r"|(\*[^*\n]+\*)"              # italic
+    r"|((?<!\w)_[^_\n]+_(?!\w))"   # italic (word-bounded so snake_case survives)
+)
+_MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+_MD_BULLET_RE = re.compile(r"^(\s*)[-*]\s+(.*)$")
+_MD_NUMBERED_RE = re.compile(r"^(\s*)(\d+\.)\s+(.*)$")
+_MD_QUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
+_MD_RULE_RE = re.compile(r"^(-{3,}|\*{3,}|_{3,})$")
+_MD_TABLE_SEP_RE = re.compile(r":?-{2,}:?")
+
+
+def _md_inline(line: str) -> list[tuple[str, tuple[str, ...]]]:
+    """Split one line into (text, style-tags) chunks for inline markdown."""
+    segments: list[tuple[str, tuple[str, ...]]] = []
+    pos = 0
+    for match in _MD_TOKEN_RE.finditer(line):
+        if match.start() > pos:
+            segments.append((line[pos:match.start()], ()))
+        token = match.group(0)
+        if token.startswith("`"):
+            segments.append((token[1:-1], ("md_code",)))
+        elif token.startswith("**") or token.startswith("__"):
+            segments.append((token[2:-2], ("md_bold",)))
+        else:
+            segments.append((token[1:-1], ("md_italic",)))
+        pos = match.end()
+    if pos < len(line):
+        segments.append((line[pos:], ()))
+    return segments
+
+
+def _md_segments(text: str) -> list[tuple[str, tuple[str, ...]]]:
+    """Turn a markdown reply into (text, tags) segments for the chat widget."""
+    lines = text.split("\n")
+    out: list[tuple[str, tuple[str, ...]]] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            i += 1
+            block: list[str] = []
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                block.append(lines[i])
+                i += 1
+            i += 1  # closing fence (or end of text)
+            out.append(("\n".join(block) + ("\n" if block else ""), ("md_code",)))
+            continue
+        heading = _MD_HEADING_RE.match(stripped)
+        if heading:
+            level = min(len(heading.group(1)), 3)
+            out.append((heading.group(2) + "\n", (f"md_h{level}",)))
+            i += 1
+            continue
+        if stripped and _MD_RULE_RE.fullmatch(stripped):
+            out.append(("\u2500" * 48 + "\n", ("md_hr",)))
+            i += 1
+            continue
+        if stripped.startswith("|") and i + 1 < len(lines) and "-" in lines[i + 1] and set(lines[i + 1].strip()) <= set("|:- "):
+            rows: list[list[str]] = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                rows.append([cell.strip() for cell in lines[i].strip().strip("|").split("|")])
+                i += 1
+            rows = [row for row in rows if not all(_MD_TABLE_SEP_RE.fullmatch(cell or "--") for cell in row)]
+            if rows:
+                width = max(len(row) for row in rows)
+                for row in rows:
+                    row += [""] * (width - len(row))
+                sizes = [max(len(row[col]) for row in rows) for col in range(width)]
+                sizes = [min(max(size, 3), 40) for size in sizes]
+                for row in rows:
+                    rendered = "  ".join(cell[: size].ljust(size) for cell, size in zip(row, sizes)).rstrip()
+                    out.append((rendered + "\n", ("md_table",)))
+            continue
+        bullet = _MD_BULLET_RE.match(line)
+        if bullet and stripped not in ("*", "-"):
+            out.append((bullet.group(1) + "\u2022  ", ("md_list",)))
+            out.extend(_md_inline(bullet.group(2)))
+            out.append(("\n", ()))
+            i += 1
+            continue
+        numbered = _MD_NUMBERED_RE.match(line)
+        if numbered:
+            out.append((numbered.group(1) + numbered.group(2) + "  ", ("md_list",)))
+            out.extend(_md_inline(numbered.group(3)))
+            out.append(("\n", ()))
+            i += 1
+            continue
+        quote = _MD_QUOTE_RE.match(line)
+        if quote:
+            out.append(("  ", ("md_quote",)))
+            out.extend((seg, tags + ("md_quote",)) for seg, tags in _md_inline(quote.group(1)))
+            out.append(("\n", ()))
+            i += 1
+            continue
+        if not stripped:
+            out.append(("\n", ()))
+            i += 1
+            continue
+        out.extend(_md_inline(line))
+        out.append(("\n", ()))
+        i += 1
+    return out
+
+
 class AnalystApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -313,6 +430,20 @@ class AnalystApp:
             self.chat.tag_configure(tag)
         self.chat.tag_configure("sender_user", spacing1=10, spacing3=2)
         self.chat.tag_configure("sender_analyst", spacing1=10, spacing3=2)
+        # Markdown formatting tags: PANDA's replies arrive as markdown, so the
+        # chat shows headings, bold/italic, code, lists, quotes and tables.
+        ui_font, size = "Segoe UI", self.font_size
+        mono_font = ("Consolas", max(8, size - 1))
+        self.chat.tag_configure("md_h1", font=(ui_font, size + 4, "bold"), spacing1=14, spacing3=4)
+        self.chat.tag_configure("md_h2", font=(ui_font, size + 2, "bold"), spacing1=12, spacing3=3)
+        self.chat.tag_configure("md_h3", font=(ui_font, size + 1, "bold"), spacing1=10, spacing3=2)
+        self.chat.tag_configure("md_bold", font=(ui_font, size, "bold"))
+        self.chat.tag_configure("md_italic", font=(ui_font, size, "italic"))
+        self.chat.tag_configure("md_code", font=mono_font)
+        self.chat.tag_configure("md_table", font=mono_font)
+        self.chat.tag_configure("md_quote", font=(ui_font, size, "italic"), lmargin1=16, lmargin2=16, rmargin=16)
+        self.chat.tag_configure("md_list", lmargin1=10, lmargin2=24)
+        self.chat.tag_configure("md_hr", justify="center")
 
         input_frame = tk.Frame(centre)
         input_frame.grid(row=2, column=0, sticky="ew", pady=(10, 0))
@@ -866,6 +997,17 @@ class AnalystApp:
             text = pattern.sub(replacement, text)
         return text
 
+    def _insert_rich(self, text: str, base_tags: tuple[str, ...], index: str | None = None) -> None:
+        """Insert text into the chat with markdown formatting applied."""
+        at = index or "end"
+        segments = _md_segments(text)
+        if not segments:
+            self.chat.insert(at, text, base_tags or None)
+            return
+        for segment, tags in segments:
+            merged = tuple(tags) + tuple(base_tags)
+            self.chat.insert(at, segment, merged or None)
+
     def _append(self, kind: str, text: str) -> None:
         text = self._redact(text)
         if kind != "assistant" and self._live_entry_id is not None:
@@ -876,7 +1018,7 @@ class AnalystApp:
             self.chat.insert("end", text + "\n\n", kind)
         elif kind == "assistant":
             self.chat.insert("end", f"PANDA · {self._stamp()}\n", "sender_analyst")
-            self.chat.insert("end", text + "\n\n", kind)
+            self._insert_rich(text + "\n\n", ("assistant",))
             self._update_cards(text)
         else:
             self.chat.insert("end", self._stamp() + "  ", "stamp")
@@ -924,11 +1066,16 @@ class AnalystApp:
     def _replace_live(self, text: str) -> None:
         self._debug_stream(f"FINAL len={len(text)} text={text[:300]!r}")
         self.chat.configure(state="normal")
+        # Re-render the finished reply with markdown formatting in place: the
+        # live stream shows plain text for speed, the final text earns the
+        # formatted version at the same position.
+        at = "end"
         if self.chat.tag_ranges("live_text"):
+            at = self.chat.index("live_text.first")
             self.chat.delete("live_text.first", "live_text.last")
         self.chat.tag_remove("live_text", "1.0", "end")
         self.chat.tag_remove("live_block", "1.0", "end")
-        self.chat.insert("end", self._redact(text) + "\n\n", "assistant")
+        self._insert_rich(self._redact(text) + "\n\n", ("assistant",), index=at)
         self.chat.see("end")
         self.chat.configure(state="disabled")
         self._update_cards(text)

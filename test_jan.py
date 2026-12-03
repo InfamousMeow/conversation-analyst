@@ -199,6 +199,51 @@ async def run() -> None:
 
     await _auth_guard_check()
 
+    # Reasoning effort: PANDA_REASONING is translated for models that think by
+    # default (radixark/daisyrose-27b ships at maximum effort, which buries
+    # replies in an invisible thinking channel and triples the bill).
+    assert jan_chat._reasoning_setting(None) is None
+    assert jan_chat._reasoning_setting("") is None
+    assert jan_chat._reasoning_setting("low") == "low"
+    assert jan_chat._reasoning_setting(" LOW ") == "low"
+    assert jan_chat._reasoning_setting("minimal") == "low"
+    assert jan_chat._reasoning_setting("none") == "off"
+    assert jan_chat._reasoning_setting("loudly") is None
+
+    # Tolerant replay: reasoning models on OpenRouter legally interleave
+    # thinking text around tool calls, and the harness's replay guard then
+    # refuses to resend the history ('cannot replay assistant content after a
+    # tool call') - the session dies on the turn AFTER the first tool call and
+    # never recovers. Third-party servers get the guard relaxed; the OpenAI
+    # wire format itself accepts content + tool_calls on one assistant message.
+    from mistralai.vibe.harness.runtime.completion.providers import utils as provider_utils
+    from mistralai.vibe.harness.runtime.completion.models import CompletionFunctionCall
+    from mistralai.vibe.harness.runtime.completion.providers.utils import (
+        CompletionAssistantMessage,
+        CompletionAssistantToolCallPart,
+        CompletionTextContentPart,
+    )
+
+    poisoned = CompletionAssistantMessage(
+        content=[
+            CompletionAssistantToolCallPart(id="call_1", function=CompletionFunctionCall(name="f", arguments="{}")),
+            CompletionTextContentPart(text="thinking out loud after the call"),
+        ]
+    )
+    jan_chat._install_tolerant_replay("https://openrouter.ai/api/v1")
+    assert getattr(provider_utils, "_panda_tolerant_replay", False)
+    provider_utils.require_terminal_assistant_tool_calls("OpenAI Chat Completions", poisoned)  # must not raise
+    content, tool_calls = provider_utils.split_assistant_message_without_reasoning("OpenAI Chat Completions", poisoned)
+    assert tool_calls and content is not None, (content, tool_calls)
+    # api.openai.com is left on the harness's own strict behaviour.
+    jan_chat._install_tolerant_replay("https://api.openai.com/v1")
+    try:
+        provider_utils.require_terminal_assistant_tool_calls("OpenAI Chat Completions", poisoned)
+        if not getattr(provider_utils, "_panda_tolerant_replay", False):
+            raise AssertionError("expected UnsupportedCompletionRequestError on api.openai.com")
+    except Exception as error:
+        assert "cannot replay" in str(error), error
+
     # /new semantics: reset clears every traced source.
     jan_chat.reset_quote_corpus()
     assert jan_chat.run_quote_check('Anything: "Idk if its readable i forgot to send it until now ajd im driving".') != []

@@ -276,6 +276,8 @@ class AnalystApp:
             lambda event: self.cards_canvas.itemconfigure("holder", width=event.width),
         )
         self.cards_canvas.bind_all("<MouseWheel>", self._on_panel_wheel)
+        for _sequence in ("<Button-3>", "<Button-2>", "<Control-Button-1>"):
+            self.root.bind_all(_sequence, self._on_panel_right_click)
 
         self.card_frames: list[tuple[tk.Frame, tk.Frame, tk.Label]] = []
         for row, title in enumerate(("What I noticed", "Possible interpretations", "Other explanations")):
@@ -291,6 +293,61 @@ class AnalystApp:
         pw, ph = self.panel.winfo_width(), self.panel.winfo_height()
         if px <= event.x_root <= px + pw and py <= event.y_root <= py + ph:
             self.cards_canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def _on_panel_right_click(self, event) -> None:
+        """Right-click on the reading panel offers copy actions for the card text.
+        Card lines are plain Labels (not selectable), so copying goes through this
+        menu: the clicked line, the clicked quote, the whole card, or all three."""
+        px, py = self.panel.winfo_rootx(), self.panel.winfo_rooty()
+        pw, ph = self.panel.winfo_width(), self.panel.winfo_height()
+        if not (px <= event.x_root <= px + pw and py <= event.y_root <= py + ph):
+            return
+        targets = self._copy_targets(self.root.winfo_containing(event.x_root, event.y_root))
+        if not targets:
+            return
+        menu = tk.Menu(self.root, tearoff=0)
+        for label_text, payload in targets:
+            menu.add_command(label=label_text, command=lambda t=payload: self._copy_to_clipboard(t))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def _copy_targets(self, widget) -> list[tuple[str, str]]:
+        """Copyable text at or above the clicked widget, nearest first, plus the
+        whole-card and all-cards entries grounded in the same displayed (redacted) text."""
+        targets: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        current = widget
+        for _ in range(10):
+            if current is None:
+                break
+            for attribute, menu_label in (("_copy_text", "Copy this text"), ("_card_text", "Copy this card")):
+                text = getattr(current, attribute, None)
+                if text and text not in seen:
+                    seen.add(text)
+                    targets.append((menu_label, text))
+            current = getattr(current, "master", None)
+        sections = []
+        for title, content in (
+            ("What I noticed", self.card_notice),
+            ("Possible interpretations", self.card_interp),
+            ("Other explanations", self.card_alt),
+        ):
+            card = getattr(content, "_card_text", "")
+            if card:
+                sections.append(f"{title}:\n{card}")
+        everything = "\n\n".join(sections)
+        if everything and everything not in seen:
+            targets.append(("Copy all three cards", everything))
+        return targets
+
+    def _copy_to_clipboard(self, text: str) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update_idletasks()
+        self.panda_label.configure(text="copied to clipboard :3")
+        self.root.after(1400, lambda: self.panda_label.configure(text=STATUS_PANDA.get(self.panda_state, self.panda_label.cget("text"))))
 
     def _make_card(self, title: str, row: int) -> tuple[tk.Frame, tk.Frame, tk.Label]:
         shadow = tk.Frame(self.cards_holder)
@@ -314,18 +371,24 @@ class AnalystApp:
         if not bodies:
             label = tk.Label(content, text="—", anchor="w", font=self.font_small)
             label.grid(row=0, column=0, sticky="ew")
+            content._card_text = ""
             return
+        lines: list[str] = []
         for index, body in enumerate(bodies):
             text = body if isinstance(body, str) else body[0]
+            lines.append(f"· {text}")
             row = tk.Frame(content)
             row.grid(row=index, column=0, sticky="ew", pady=2)
             row.columnconfigure(0, weight=1)
             label = tk.Label(row, text=f"· {text}", anchor="w", wraplength=self.card_wrap, justify="left", cursor="hand2", font=self.font_small)
             label.grid(row=0, column=0, sticky="ew")
+            label._copy_text = text
             quote = quotes.get(index)
             if quote:
+                lines.append(f"    “{quote}”")
                 detail = tk.Label(row, text=f'    “{quote}”', anchor="w", wraplength=self.quote_wrap, justify="left", font=self.font_quote)
                 detail.grid(row=1, column=0, sticky="ew", padx=(10, 0))
+                detail._copy_text = quote
 
                 def toggle(event, detail=detail):
                     if detail.winfo_viewable():
@@ -335,6 +398,7 @@ class AnalystApp:
 
                 label.bind("<Button-1>", toggle)
                 detail.grid_remove()
+        content._card_text = "\n".join(lines)
         if len(bodies) > 4:
             note = tk.Label(content, text=f"  …and {len(bodies) - 4} more in the chat", anchor="w", font=self.font_small)
             note.grid(row=len(bodies), column=0, sticky="ew")

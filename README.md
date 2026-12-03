@@ -128,7 +128,10 @@ The GUI is a calm editorial layout: the conversation fills the centre with a
 right holds three cards — "What I noticed" (Observation: lines), "Possible
 interpretations" (Inference: lines) and "Other explanations" (Alternative:
 lines). Click an interpretation to expand the exact quoted wording that
-prompted it. A small red panda sits above the cards: asleep while connecting,
+prompted it, and right-click any card line, quote or card title to copy it
+(copy this text / this card / all three cards) — card text is plain Labels,
+so copying goes through that menu; the panda announces "copied to clipboard
+:3" when it lands. A small red panda sits above the cards: asleep while connecting,
 alert while listening, tail swaying while thinking, ears flat when something
 went wrong. The window is sized to fit your screen (Windows display scaling can
 make a fixed size overflow a laptop panel), the reading panel width adapts to

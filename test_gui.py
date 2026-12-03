@@ -97,6 +97,35 @@ def run() -> None:
         'Alternative: rival reading — "another quoted phrase".\n'
     )
     app._update_cards(sample)
+
+    # Reading-panel copy: every card line and quote stores its text for the
+    # right-click copy menu, and the whole-card/all-cards targets compose from
+    # exactly what is displayed (already redacted).
+    for content in (app.card_notice, app.card_interp, app.card_alt):
+        assert getattr(content, "_card_text", None), "card missing _card_text"
+    interp_text = app.card_interp._card_text
+    assert "a quoted phrase here" in interp_text, interp_text
+
+    # The nearest-first walk used by the right-click menu: a clicked card line
+    # offers itself, its card, and all cards (headless stubs cannot be walked
+    # via winfo_children, so the hierarchy is mimicked with fake nodes).
+    class _FakeNode:
+        def __init__(self, master=None, **attrs):
+            self.master = master
+            for key, value in attrs.items():
+                setattr(self, key, value)
+
+    line = _FakeNode(_copy_text="a quoted phrase here")
+    card = _FakeNode(line, _card_text=interp_text)
+    targets = app._copy_targets(card)
+    labels = [t[0] for t in targets]
+    assert "Copy this text" in labels and "Copy this card" in labels and "Copy all three cards" in labels, labels
+    assert dict(targets)["Copy this text"] == "a quoted phrase here"
+    everything = dict(targets)["Copy all three cards"]
+    assert "What I noticed:" in everything and "another quoted phrase" in everything, everything
+    # A click on empty panel space yields at most the all-cards entry, never a crash.
+    assert app._copy_targets(None)[0][0] == "Copy all three cards"
+
     app._animate_panda()
     app._send()
     app._tick()

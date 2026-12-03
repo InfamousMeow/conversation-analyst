@@ -178,6 +178,17 @@ wait for the reset, or add one-time credit on the provider.
 - **Audit trail** — every tool call and result is appended to
   `audit_log.jsonl` in the project folder (local only, gitignored): what ran,
   with what arguments, and whether it errored. Opt out with `JAN_AUDIT=0`.
+- **Quote provenance (anti-hallucination)** — in long sessions a model's
+  default failure is "memory splicing": reconstructing a plausible-looking
+  quote from scrollback instead of re-pulling it, then presenting it as
+  verbatim with indexes and timestamps. After every turn, each quoted string
+  in the reply is checked against every tool result, every message you
+  pasted, and every already-verified quote from this session; anything
+  untraceable prints a `[quote check]` warning naming the suspects, so you
+  can re-pull them (or compare against the raw export file) before trusting
+  them. Also enforced by instruction: a 0-match sweep proves a string is
+  absent only — it never licenses replacement quotes. Opt out with
+  `JAN_QUOTE_CHECK=0`; quote-check events are recorded in the audit trail.
 - **Uncertainty discipline** — the analyst's instructions require conclusions
   labelled confirmed / supported / uncertain / not established, a
   finding-first summary, and Limitations + Next steps on investigations.

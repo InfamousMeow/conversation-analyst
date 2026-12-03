@@ -693,6 +693,7 @@ class AnalystApp:
         self.session = await self.agent.start_session()
         self.transcript = []
         self.turn_times = []
+        jan_chat.reset_quote_corpus()
 
     def _on_save(self, name: str | None = None) -> None:
         if not self.transcript:
@@ -882,6 +883,7 @@ class AnalystApp:
     async def _turn(self, message: str, record_user: bool = True) -> None:
         if record_user:
             self.q.put(("chat", "user", message))
+            jan_chat.remember_quote_source(message)
         state = await self._attempt(message)
         if state is None:
             return
@@ -924,6 +926,10 @@ class AnalystApp:
         match state:
             case jan_chat.agents.Completed(text=text):
                 if text:
+                    missing = jan_chat.run_quote_check(text)
+                    jan_chat._audit("quote_check", missing=len(missing), samples=[" ".join(q.split())[:120] for q in missing[:5]])
+                    if missing:
+                        self.q.put(("chat", "system", jan_chat.quote_check_warning(missing)))
                     self.q.put(("chat", "assistant", text))
                 else:
                     self.q.put(("chat", "error", "[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']"))

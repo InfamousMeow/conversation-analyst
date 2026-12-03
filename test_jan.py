@@ -1,6 +1,7 @@
 """Tests for the Jan privacy edition. Run: uv run python test_jan.py"""
 
 import asyncio
+import json
 import os
 import tempfile
 
@@ -73,6 +74,56 @@ async def run() -> None:
     }
     names = {tool.__name__ for tool in jan_chat.LOCAL_TOOLS}
     assert names == expected, names
+
+    # Quote provenance: every quoted string in a reply must trace to a tool
+    # result, a pasted message, or an already-verified quote; the rest are
+    # flagged as probable 'memory splicing'.
+    jan_chat.reset_quote_corpus()
+    tool_result = json.dumps(
+        {
+            "quotes": [
+                {"excerpt": "Amber [Nov 28, 2026 5:57 am]: \"Little things\" for your girlfriends boundary", "message_index": 199},
+                {"excerpt": "B [Nov 18, 2026 2:48 pm]: Idk if its readable i forgot to send it until now ajd im driving", "message_index": 542},
+            ]
+        },
+        ensure_ascii=False,
+    )
+    jan_chat.remember_quote_source(tool_result)
+    jan_chat.remember_quote_source('User pasted: he replied "theres not much attraction there. she RUINED me for AWHILE."')
+
+    # A real quote, a pasted quote, and a curly-quoted restatement all pass.
+    clean = 'Observation: B wrote "Idk if its readable i forgot to send it until now ajd im driving" at 2:48 pm, '
+    clean += "and you pasted \u201ctheres not much attraction there. she RUINED me for AWHILE.\u201d"
+    assert jan_chat.run_quote_check(clean) == [], jan_chat.run_quote_check(clean)
+
+    # Fabricated verbatim (invented quote + invented fragment chain) is flagged.
+    fabricated = 'B refused twice: "I am not telling you what it says" and "I will cherish it forever and always, believe me".'
+    missing = jan_chat.run_quote_check(fabricated)
+    assert any("not telling you what it says" in m for m in missing), missing
+    assert any("cherish it forever" in m for m in missing), missing
+
+    # Ellipsis-spliced quotes are checked part by part: a fabricated half fails
+    # even when the other half is real.
+    spliced = 'He said "Idk if its readable i forgot to send it until now ajd im driving ... and also you were never important to me at all".'
+    missing = jan_chat.run_quote_check(spliced)
+    assert len(missing) == 1 and "never important to me" in missing[0], missing
+
+    # A quote verified once stays verified when restated in a later turn.
+    assert jan_chat.run_quote_check('As established: "Idk if its readable i forgot to send it until now ajd im driving".') == []
+
+    # Code blocks are not quote sources of the reply under test (tool narration
+    # in fences must not count), and JAN_QUOTE_CHECK=0 disables the sweep.
+    os.environ["JAN_QUOTE_CHECK"] = "0"
+    assert jan_chat.run_quote_check(fabricated) == []
+    os.environ.pop("JAN_QUOTE_CHECK", None)
+
+    # /new semantics: reset clears every traced source.
+    jan_chat.reset_quote_corpus()
+    assert jan_chat.run_quote_check('Anything: "Idk if its readable i forgot to send it until now ajd im driving".') != []
+
+    # Warning text names the suspects and the fix.
+    warning = jan_chat.quote_check_warning(["I am not telling you what it says"])
+    assert "memory splicing" in warning and "find_quotes" in warning, warning
 
     print("All Jan-edition tests passed.")
 

@@ -184,6 +184,43 @@ async def run() -> None:
     warning = jan_chat.quote_check_warning(["I am not telling you what it says"])
     assert "memory splicing" in warning and "find_quotes" in warning, warning
 
+    # Tone check: the Voice block asks for FINDING-first prose with no
+    # cushioning words. A prompt is a promise; this is the deterministic check
+    # that says whether the promise held (same shape as the quote guard).
+    assert jan_chat.run_tone_check("FINDING: message volume doubled on Nov 10, from 40 to 96.") == []
+    assert jan_chat.run_tone_check("Attached, warm, ':3' — a greeting and a sign-off are fine.") == []
+
+    soft = "I hear you \u2014 that sounds exhausting, but understandably so. Hope this helps."
+    found = jan_chat.run_tone_check(soft)
+    assert found == ["hope this helps", "i hear you", "that sounds", "understandably"], found
+
+    # Each phrase is reported once however often it appears: the point is which
+    # words drifted in, not how many times.
+    assert jan_chat.run_tone_check("kindly, kindly, gently, gently") == ["gently", "kindly"]
+
+    # Case does not matter, and a softener inside a longer word does not count.
+    assert jan_chat.run_tone_check("Fair enough, it makes sense that you left.") == ["fair enough", "it makes sense that"]
+    assert jan_chat.run_tone_check("She was taken care of, and the kindness was noted.") == []
+
+    # PANDA_TONE_CHECK=0 disables the sweep; the old JAN_* spelling keeps working.
+    os.environ["PANDA_TONE_CHECK"] = "0"
+    assert jan_chat.run_tone_check(soft) == []
+    os.environ.pop("PANDA_TONE_CHECK", None)
+    os.environ["JAN_TONE_CHECK"] = "0"
+    assert jan_chat.run_tone_check(soft) == []
+    os.environ.pop("JAN_TONE_CHECK", None)
+
+    # The warning names every survivor and does not pretend to change the reply.
+    warning = jan_chat.tone_check_warning(["kindly", "that sounds"])
+    assert "kindly" in warning and "that sounds" in warning and "FINDING" in warning, warning
+
+    # The two guards stay independent: a clean tone does not mask a spliced quote
+    # and a clean quote does not mask a softener (they run on the same text).
+    jan_chat.reset_quote_corpus()
+    both = 'I hear you. B said "I will cherish it forever and always, believe me".'
+    assert jan_chat.run_tone_check(both) == ["i hear you"]
+    assert jan_chat.run_quote_check(both) != []
+
     print("All PANDA tests passed.")
 
 

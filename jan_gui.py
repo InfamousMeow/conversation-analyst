@@ -598,15 +598,23 @@ class AnalystApp:
         """Kawaii face: big round shiny eyes, tiny triangle nose, blush, gentle
         expression. eyes: open | up | down | closed | happy.
         ears: normal | perked | twitch | one_down. mouth: smile | open | gentle."""
-        left_tip = {"normal": -28, "perked": -33, "twitch": -21, "one_down": -17}.get(ears, -28)
-        right_tip = -28
-        for tip_x, tip in ((-16, left_tip), (16, right_tip)):
-            canvas.create_polygon(hx - 26 if tip_x < 0 else hx + 5, hy - 8,
-                                  hx + tip_x, hy + tip,
-                                  hx - 5 if tip_x < 0 else hx + 26, hy - 14,
-                                  fill=PANDA_RUST, outline=PANDA_DARK)
-            canvas.create_oval(hx + tip_x - 3.5, hy + tip + 5, hx + tip_x + 3.5, hy + tip + 11,
-                               fill=PANDA_MASK, outline="")
+        ear_geometry = {
+            # (apex, outer base, inner base) for the LEFT ear; the right mirrors it.
+            "normal":   ((-16, -30), (-26, -7), (-6, -16)),
+            "perked":   ((-19, -35), (-26, -7), (-6, -16)),
+            "twitch":   ((-12, -25), (-26, -7), (-6, -16)),
+            "one_down": ((-33, -9), (-28, -1), (-10, -14)),  # flopped out and down
+        }
+
+        def _ear(points):
+            pts = [(hx + x, hy + y) for x, y in points]
+            canvas.create_polygon(*(c for pt in pts for c in pt), fill=PANDA_RUST, outline=PANDA_DARK)
+            apex, centre = pts[0], (sum(p[0] for p in pts) / 3, sum(p[1] for p in pts) / 3)
+            tip_x, tip_y = apex[0] + (centre[0] - apex[0]) * 0.25, apex[1] + (centre[1] - apex[1]) * 0.25
+            canvas.create_oval(tip_x - 3.5, tip_y - 3.5, tip_x + 3.5, tip_y + 3.5, fill=PANDA_MASK, outline="")
+
+        _ear(ear_geometry.get(ears, ear_geometry["normal"]))
+        _ear([(-x, y) for x, y in (ear_geometry["perked"] if ears == "perked" else ear_geometry["normal"])])
         canvas.create_oval(hx - 30, hy - 24, hx + 30, hy + 28, fill=PANDA_RUST, outline=PANDA_DARK)
         canvas.create_oval(hx - 27, hy + 0, hx - 9, hy + 18, fill=PANDA_CREAM, outline="")   # cheeks
         canvas.create_oval(hx + 9, hy + 0, hx + 27, hy + 18, fill=PANDA_CREAM, outline="")
@@ -644,26 +652,26 @@ class AnalystApp:
     # ---- panda drawing: one method per pose -----------------------------
 
     def _panda_resting(self) -> None:
-        """connecting: curled into a cozy ball, tail over its nose, slow breathing."""
-        canvas, cx, base = self.panda_canvas, 84, 120
+        """connecting: curled into a cozy round ball, tail wrapped around the
+        bottom edge, slow breathing, peaceful sleeping face."""
+        canvas, cx = self.panda_canvas, 84
+        base = 120
         breathe = math.sin(self.panda_phase / 5.0) * 1.2
-        canvas.create_oval(cx - 42, 58 + breathe, cx + 42, base + 2, fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_polygon(cx - 30, 66 + breathe, cx - 23, 44 + breathe, cx - 12, 58 + breathe,
-                              fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_polygon(cx + 30, 66 + breathe, cx + 23, 44 + breathe, cx + 12, 58 + breathe,
-                              fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_oval(cx - 20, 47 + breathe, cx - 14, 53 + breathe, fill=PANDA_MASK, outline="")
-        canvas.create_oval(cx + 14, 47 + breathe, cx + 20, 53 + breathe, fill=PANDA_MASK, outline="")
-        canvas.create_oval(cx - 17, 72 + breathe, cx + 17, 100 + breathe, fill=PANDA_CREAM, outline="")
-        canvas.create_arc(cx - 13, 76, cx - 5, 86, start=190, extent=160, style="arc", outline=PANDA_EYE, width=2)
-        canvas.create_arc(cx + 5, 76, cx + 13, 86, start=190, extent=160, style="arc", outline=PANDA_EYE, width=2)
-        canvas.create_polygon(cx - 2.5, 90, cx + 2.5, 90, cx, 93.5, fill=PANDA_EYE, outline="")
-        for index in range(4):  # tail curled up over the nose
-            r = 7 - index * 0.5
-            x0 = cx + 22 - index * 12
-            y0 = 104 - index * 2
+        canvas.create_oval(cx - 40, 40 + breathe, cx + 40, base + breathe, fill=PANDA_RUST, outline=PANDA_DARK)
+        for side in (-1, 1):  # round ears sitting on the ball's rim
+            ex = cx + side * 24
+            canvas.create_oval(ex - 11, 36 + breathe, ex + 11, 58 + breathe, fill=PANDA_RUST, outline=PANDA_DARK)
+            canvas.create_oval(ex - 5.5, 40 + breathe, ex + 5.5, 50 + breathe, fill=PANDA_MASK, outline="")
+        canvas.create_oval(cx - 18, 64 + breathe, cx + 18, 96 + breathe, fill=PANDA_CREAM, outline="")
+        canvas.create_arc(cx - 12, 72, cx - 4, 82, start=190, extent=160, style="arc", outline=PANDA_EYE, width=2)
+        canvas.create_arc(cx + 4, 72, cx + 12, 82, start=190, extent=160, style="arc", outline=PANDA_EYE, width=2)
+        canvas.create_polygon(cx - 2.5, 86, cx + 2.5, 86, cx, 89.5, fill=PANDA_EYE, outline="")
+        canvas.create_oval(cx - 16, 84, cx - 9, 88.5, fill=PANDA_BLUSH, outline="")
+        canvas.create_oval(cx + 9, 84, cx + 16, 88.5, fill=PANDA_BLUSH, outline="")
+        for index, (tx, ty) in enumerate(((30, 104), (16, 109), (2, 111), (-12, 110), (-26, 106))):
+            r = 8.5 - index * 0.4  # tail wrapped around the front of the ball
             colour = PANDA_MASK if index % 2 == 0 else PANDA_CREAM
-            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=colour, outline=PANDA_DARK)
+            canvas.create_oval(cx + tx - r, ty - r, cx + tx + r, ty + r, fill=colour, outline=PANDA_DARK)
 
     def _panda_listening(self) -> None:
         """idle: leaning forward a little, ears perked, paws tucked, tail around

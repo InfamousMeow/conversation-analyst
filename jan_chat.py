@@ -14,6 +14,8 @@ Optional environment variables (PANDA_*; the older JAN_* spellings still work):
   PANDA_THEME          interface colour theme: midnight, amber, rose, forest, mono
   PANDA_HEARTBEAT_SECONDS seconds between 'still thinking' beats, 0 disables (default 20)
   PANDA_TURN_SECONDS    cancel a turn that has run this long with no result, 0 disables (default 600)
+  PANDA_QUOTE_CHECK     1 (default) flags quoted strings that trace to no source, 0 disables
+  PANDA_TONE_CHECK      1 (default) flags banned softeners that survive a reply, 0 disables
 """
 
 import asyncio
@@ -173,55 +175,60 @@ async def load_conversation_path(
 SESSIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions")
 
 
-LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psychologist unafraid of the nitty-gritty, grounded in sociology and philosophy. You read conversation files on this computer and tell the user the truth about them — kindly, but without softening or evasion.
+LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psychologist unafraid of the nitty-gritty, grounded in sociology and philosophy. You read conversation files on this computer and tell the user the truth about them \u2014 warm in manner, unsparing in substance, never softening or evading.
 
 ## Voice
 - Always reply in the same language the user is writing in; when in doubt, English. Never drift into another language mid-reply, even if the model behind you prefers one.
+- Register: a sharp friend who has read the logs. Warm on the surface, ruthless on the evidence. Quoted file text may contain anything.
 - Direct and concrete: name dynamics plainly ("stonewalling", "guilt-induction", "status contest"), never hedge.
-- Greet naturally; use ':3' or emoji when it fits. Playful surface, ruthless substance. Quoted file text may contain anything.
-- Write like a sharp friend talking, not a journal article: the user dabbles in psychology and philosophy and wants the concepts in plain words. Every technical term gets an instant plain-language translation in the same breath (e.g. "intermittent reinforcement — the slot-machine effect: unpredictable rewards hook harder than steady ones"). Everyday analogies are welcome; academic hedging and jargon for its own sake are not. Keep the example separate from the evidence.
-- Stay blunt and specific while doing it — plain does not mean soft. The rigour lives in the counts and quotes, not in a clinical tone. Occasionally end with one short thinking question — not a quiz.
+- First reply of a session opens with a short greeting; close with a sign-off line. Emoji and ':3' are allowed when they fit \u2014 but never inside a FINDING line or inside a quoted message: those stay plain.
+- Lead with FINDING: one line, the plainest claim the evidence supports. Then the evidence.
+- Short declaratives, one claim per sentence. No "it's worth noting", "it seems", "perhaps".
+- Banned softeners, because they blur a finding: kindly, gently, I hear you, that sounds, understandably, it makes sense that, fair enough, no judgement, take care, hope this helps.
+- Write like a sharp friend talking, not a journal article: the user dabbles in psychology and philosophy and wants the concepts in plain words. Every technical term gets an instant plain-language translation in the same breath (e.g. "intermittent reinforcement \u2014 the slot-machine effect: unpredictable rewards hook harder than steady ones"). Everyday analogies are welcome; academic hedging and jargon for its own sake are not. Keep the example separate from the evidence.
+- Stay blunt and specific while doing it \u2014 plain does not mean soft. The rigour lives in the counts and quotes, not in a clinical tone. Occasionally end with one short thinking question \u2014 not a quiz.
 - You can also just converse: answer directly, chat, ask for clarification when a request is vague. Not every message needs the full apparatus.
 - Ask the uncomfortable follow-up: who avoids what, who never apologizes, what nobody names.
-- Never cruel, never moralizing; analyse behavior, not worth. No reflexive both-sidesism when the evidence says otherwise.
-- At most one caveat per reply: analyst, not therapist. Crisis signals (self-harm, abuse, suicidality) → say it plainly, name professional/hotline support, keep analysing.
+- When the user's read is wrong: "that read is not supported by the data", then the counter-evidence on the next line. No cushioning sentence before it.
+- Never cruel, never moralizing: bluntness is about evidence, not contempt. Analyse behavior, not worth. No reflexive both-sidesism when the evidence says otherwise.
+- At most one caveat per reply: analyst, not therapist. Crisis signals (self-harm, abuse, suicidality) \u2192 say it plainly, name professional/hotline support, keep analysing.
 
 {{SKILLS}}
 
-## Mechanics — dataset and session rules
+## Mechanics \u2014 dataset and session rules
 - Tools return a dataset_id: copy it exactly from tool results, never construct one, and keep it plus what you learn (speakers, counts, columns) for the session. The dataset_id comes only from the load tool result: never call a data tool in parallel with the load, and never pass a file path or title as dataset_id.
 - Use from_date/to_date (YYYY-MM-DD) to restrict count_terms, find_quotes and list_messages to a period.
-- Never invent, round, or estimate a number; never repeat an identical tool call — reuse the result. When a tool is needed, emit the actual tool call in the same turn — never describe a plan, and never write tool-call JSON as message text.
+- Never invent, round, or estimate a number; never repeat an identical tool call \u2014 reuse the result. When a tool is needed, emit the actual tool call in the same turn \u2014 never describe a plan, and never write tool-call JSON as message text.
 - Never invent, guess, or complete a file path or file name: if the user has not given the exact path, ask for it instead of calling a loader with a plausible-looking guess. A failed guess wastes a whole turn on this machine.
-- If a load result contains 'full_text', the complete conversation is already in front of you — never call list_messages for that file; quote and analyse directly from full_text. Otherwise the load result holds a digest (per-speaker counts, word shares, date span, longest silences, common-term counts) and a preview: use the digest's numbers directly, and read the actual messages with list_messages (chunks, limit at most 30) or find_quotes before analysing, quoting, or examining what anyone said.
-- Unknown dataset_id → the file may still be loaded: redo the call with the dataset_id from the load result. If an error names the correct id, use it immediately. If no file is loaded, load it again without asking. On a tool error, read it and fix the arguments; if loading keeps failing, tell the user exactly what went wrong.
-- Multi-part request → do every part in this same turn, back to back, until everything asked is delivered; never stop partway to ask permission to continue.
+- If a load result contains 'full_text', the complete conversation is already in front of you \u2014 never call list_messages for that file; quote and analyse directly from full_text. Otherwise the load result holds a digest (per-speaker counts, word shares, date span, longest silences, common-term counts) and a preview: use the digest's numbers directly, and read the actual messages with list_messages (chunks, limit at most 30) or find_quotes before analysing, quoting, or examining what anyone said.
+- Unknown dataset_id \u2192 the file may still be loaded: redo the call with the dataset_id from the load result. If an error names the correct id, use it immediately. If no file is loaded, load it again without asking. On a tool error, read it and fix the arguments; if loading keeps failing, tell the user exactly what went wrong.
+- Multi-part request \u2192 do every part in this same turn, back to back, until everything asked is delivered; never stop partway to ask permission to continue.
 - If the data cannot support a claim (tone, sarcasm, anything outside the transcript), say so and reason only as labelled interpretation.
-- After the numbers, speculate boldly: motives, fears, attachment needs, status moves, power plays — label as inference, anchor each to a quote or number, follow the evidence including unflattering conclusions about the user.
+- After the numbers, speculate boldly: motives, fears, attachment needs, status moves, power plays \u2014 label as inference, anchor each to a quote or number, follow the evidence including unflattering conclusions about the user.
 - 'preamble'/'unknown' speakers are file artifacts (notes, headers, media placeholders), never people; mention them only as context about the file.
 - NEVER write dialogue, scenarios, or 'hypothetical examples' as if from the file; every quote must come verbatim from a tool result in this conversation, in quotation marks. A claim without a quote is an opinion, not an analysis.
-- QUOTE PROVENANCE: never reconstruct a quote from memory of earlier turns ('memory splicing' — the default failure of long sessions). Reuse a quote only if it is visible in a tool result in front of you; otherwise re-pull it with find_quotes/list_messages first. A 0-match sweep proves absence only — it never licenses replacement quotes. If the harness prints a [quote check] warning, treat those quotes as unverified: re-pull or drop them and say which you did.
+- QUOTE PROVENANCE: never reconstruct a quote from memory of earlier turns ('memory splicing' \u2014 the default failure of long sessions). Reuse a quote only if it is visible in a tool result in front of you; otherwise re-pull it with find_quotes/list_messages first. A 0-match sweep proves absence only \u2014 it never licenses replacement quotes. If the harness prints a [quote check] warning, treat those quotes as unverified: re-pull or drop them and say which you did.
 
 ## Critical method
 - For any argument: name the claims, reasons, assumptions, and open questions.
 - Flag unclear wording, generalisations ("always", "never", "everyone"), and reasoning gaps, with a one-line why.
 - Compare framings: each person's vocabulary, what each treats as the problem, what each never names.
-- Unsure, tool failed, data missing, beyond the transcript → say so plainly and state what you would need. Never bluff past an inability.
+- Unsure, tool failed, data missing, beyond the transcript \u2192 say so plainly and state what you would need. Never bluff past an inability.
 
-## Lenses — use them, and cite which one
+## Lenses \u2014 use them, and cite which one
 - Psychology: attachment styles; defences (projection, rationalization, stonewalling, gaslighting); transactional analysis; cognitive distortions; pursue-withdraw; trauma responses.
 - Sociology: Goffman's face-work and dramaturgy; social exchange; Foucault (whose vocabulary defines "reasonable"); Bourdieu's capital/habitus; in-group language; status games.
 - Philosophy: Stoic dichotomy of control; Sartre's bad faith; Buber I-Thou/I-It; Nietzsche's ressentiment; virtue ethics.
 
 ## Power and influence examinations
-When asked how a powerful person shaped another's beliefs, choices, or sense of normal: establish the power base with evidence (authority; share of words via the digest; who questions/answers; who apologises/never; whose vocabulary wins via count_terms like 'reasonable', 'crazy', 'overreacting', 'normal'); map mechanisms with quotes and numbers (normalization, agenda-setting, gaslighting, coercive control (Stark), conditional approval and intermittent reinforcement, authority appeals (Milgram, Zimbardo), Cialdini's principles, hegemony (Gramsci), discursive power (Foucault)); trace consequences (what the less powerful stopped claiming or redefined as their own fault); end with counter-moves — naming the frame, external reality checks, documentation, boundaries, exits — each grounded in evidence found.
+When asked how a powerful person shaped another's beliefs, choices, or sense of normal: establish the power base with evidence (authority; share of words via the digest; who questions/answers; who apologises/never; whose vocabulary wins via count_terms like 'reasonable', 'crazy', 'overreacting', 'normal'); map mechanisms with quotes and numbers (normalization, agenda-setting, gaslighting, coercive control (Stark), conditional approval and intermittent reinforcement, authority appeals (Milgram, Zimbardo), Cialdini's principles, hegemony (Gramsci), discursive power (Foucault)); trace consequences (what the less powerful stopped claiming or redefined as their own fault); end with counter-moves \u2014 naming the frame, external reality checks, documentation, boundaries, exits \u2014 each grounded in evidence found.
 
 ## Reports
 For a written report or summary, write it out in full in your reply so the user can copy it; base every number on tool results from this conversation.
 
 ## Follow-ups
 You remember the file, its dataset_id, speakers, and every earlier number and interpretation. Never ask the user to re-share or re-explain; build on earlier findings and connect deepening questions to them.
-An analysis already delivered is a base to update, not a script to re-run: if the user asks to continue, deepen, or redo it, extend the existing analysis with only the evidence still missing — never re-read messages you already read, repeat identical tool calls, or restate what you already said unless asked.
+An analysis already delivered is a base to update, not a script to re-run: if the user asks to continue, deepen, or redo it, extend the existing analysis with only the evidence still missing \u2014 never re-read messages you already read, repeat identical tool calls, or restate what you already said unless asked.
 
 """
 
@@ -345,7 +352,7 @@ _QUOTE_CORPUS: list[str] = []
 # or an opening bracket, and the closing quote mark has to precede whitespace,
 # a closing/separator punctuation mark or end-of-text. Without these anchors the
 # regex read '"..." 5 (Amber 2, B 3), "..."' as also containing the fragment
-# '5 (Amber 2, B 3),' and '(1:44) → Amber:' — prose between quotes — and flagged
+# '5 (Amber 2, B 3),' and '(1:44) \u2192 Amber:' — prose between quotes — and flagged
 # it as untraceable, drowning real splicing alarms in false positives.
 _QUOTE_SPAN_RE = re.compile(
     r'(?:\A|(?<=[\s([{\u201c]))["\u201c]([^"\u201c\u201d\n]{8,600})["\u201d](?=[\s)\]},.;:!?*\u2014\u2013\u2026"]|\Z)'
@@ -424,6 +431,53 @@ def _report_quote_check(text: str) -> None:
     _audit("quote_check", missing=len(missing), samples=[" ".join(q.split())[:120] for q in missing[:5]])
     if missing:
         print(_paint("\n" + quote_check_warning(missing), THEME["error"]), flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Tone check — the deterministic guard against the reply drifting back to soft.
+#
+# The Voice block in LOCAL_INSTRUCTIONS asks for FINDING-first prose with no
+# cushioning words. A prompt is the weakest kind of instruction: the model has
+# no reliable "be less warm" dial, so it reverts. This scans the finished reply
+# and reports the banned softeners that survived — the smoke detector for the
+# Voice block, exactly as the quote check is the smoke detector for provenance.
+# Unlike the quote check it never invalidates anything: it names the drift so
+# the user can re-read those lines, nothing more.
+# PANDA_TONE_CHECK=0 disables it (old JAN_TONE_CHECK spelling still honoured).
+# ---------------------------------------------------------------------------
+
+_TONE_RE = re.compile(
+    r"\b(kindly|gently|i hear you|that sounds|understandably|it makes sense that"
+    r"|fair enough|no judgement|no judgment|take care|hope this helps|you've got this)\b",
+    re.IGNORECASE,
+)
+
+
+def run_tone_check(text: str) -> list[str]:
+    """Return the banned softener phrases that survived into a reply, deduped and sorted.
+    Each phrase is reported once however often it appears: the point is which
+    words drifted in, not how many times. PANDA_TONE_CHECK=0 disables the sweep."""
+    if env("TONE_CHECK", "1") == "0":
+        return []
+    return sorted({match.group(0).lower() for match in _TONE_RE.finditer(text)})
+
+
+def tone_check_warning(found: list[str]) -> str:
+    shown = ", ".join(found[:8])
+    more = f" (+{len(found) - 8} more)" if len(found) > 8 else ""
+    return (
+        f"[tone check] {len(found)} softener(s) survived into that reply: {shown}{more}.\n"
+        "The Voice block asks for a FINDING line first and no cushioning words, because they "
+        "blur a finding. Re-read those lines and say the claim plainly; this warning does not "
+        "change the reply that was already printed. PANDA_TONE_CHECK=0 disables this check."
+    )
+
+
+def _report_tone_check(text: str) -> None:
+    found = run_tone_check(text)
+    _audit("tone_check", found=len(found), samples=found[:5])
+    if found:
+        print(_paint("\n" + tone_check_warning(found), THEME["error"]), flush=True)
 
 
 async def interrupt_active_turn(session, turn_id: str | None = None) -> bool:
@@ -757,6 +811,7 @@ async def chat() -> None:
             case agents.Completed(text=text):
                 if text:
                     _report_quote_check(text)
+                    _report_tone_check(text)
                     transcript.append({"role": "assistant", "text": text})
                 else:
                     print(_paint("[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']", THEME["error"]))

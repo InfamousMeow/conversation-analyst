@@ -111,6 +111,24 @@ async def run() -> None:
     # A quote verified once stays verified when restated in a later turn.
     assert jan_chat.run_quote_check('As established: "Idk if its readable i forgot to send it until now ajd im driving".') == []
 
+    # Prose *between* two genuine quotes is not itself a quote: the span regex
+    # anchors to quote boundaries, so counts like '5 (Amber 2, B 3),' and
+    # timeline arrows like '(1:44) → Amber:' sitting between quoted messages
+    # are not flagged (observed false positives in a live session).
+    jan_chat.reset_quote_corpus()
+    jan_chat.remember_quote_source(
+        'tool: Amber said "this is why i just say fuck it" 5 (Amber 2, B 3), then at 1:44 → Amber: "so i already do".'
+    )
+    mixed = 'At 3:12 "this is why i just say fuck it" 5 (Amber 2, B 3), then (1:44) → Amber: "so i already do".'
+    assert jan_chat.run_quote_check(mixed) == [], jan_chat.run_quote_check(mixed)
+
+    # ...while a genuinely fabricated quote inside that same prose still trips
+    # the alarm, and quotes at the very start of a reply are still matched.
+    jan_chat.reset_quote_corpus()
+    assert (
+        jan_chat.run_quote_check('"no one told me being an adult would be this expensive" 5 (Amber 2, B 3), (1:44) → Amber.') != []
+    )
+
     # Code blocks are not quote sources of the reply under test (tool narration
     # in fences must not count), and PANDA_QUOTE_CHECK=0 disables the sweep.
     os.environ["PANDA_QUOTE_CHECK"] = "0"

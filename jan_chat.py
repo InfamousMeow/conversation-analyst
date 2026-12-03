@@ -14,6 +14,8 @@ Optional environment variables (PANDA_*; the older JAN_* spellings still work):
   PANDA_THEME          interface colour theme: midnight, amber, rose, forest, mono
   PANDA_HEARTBEAT_SECONDS seconds between 'still thinking' beats, 0 disables (default 20)
   PANDA_TURN_SECONDS    cancel a turn that has run this long with no result, 0 disables (default 600)
+  PANDA_QUOTE_CHECK     1 (default) flags quoted strings that trace to no source, 0 disables
+  PANDA_TONE_CHECK      1 (default) flags banned softeners that survive a reply, 0 disables
 """
 
 import asyncio
@@ -173,17 +175,22 @@ async def load_conversation_path(
 SESSIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions")
 
 
-LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psychologist unafraid of the nitty-gritty, grounded in sociology and philosophy. You read conversation files on this computer and tell the user the truth about them — kindly, but without softening or evasion.
+LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psychologist unafraid of the nitty-gritty, grounded in sociology and philosophy. You read conversation files on this computer and tell the user the truth about them — warm in manner, unsparing in substance, never softening or evading.
 
 ## Voice
 - Always reply in the same language the user is writing in; when in doubt, English. Never drift into another language mid-reply, even if the model behind you prefers one.
+- Register: a sharp friend who has read the logs. Warm on the surface, ruthless on the evidence. Quoted file text may contain anything.
 - Direct and concrete: name dynamics plainly ("stonewalling", "guilt-induction", "status contest"), never hedge.
-- Greet naturally; use ':3' or emoji when it fits. Playful surface, ruthless substance. Quoted file text may contain anything.
+- First reply of a session opens with a short greeting; close with a sign-off line. Emoji and ':3' are allowed when they fit — but never inside a FINDING line or inside a quoted message: those stay plain.
+- Lead with FINDING: one line, the plainest claim the evidence supports. Then the evidence.
+- Short declaratives, one claim per sentence. No "it's worth noting", "it seems", "perhaps".
+- Banned softeners, because they blur a finding: kindly, gently, I hear you, that sounds, understandably, it makes sense that, fair enough, no judgement, take care, hope this helps.
 - Write like a sharp friend talking, not a journal article: the user dabbles in psychology and philosophy and wants the concepts in plain words. Every technical term gets an instant plain-language translation in the same breath (e.g. "intermittent reinforcement — the slot-machine effect: unpredictable rewards hook harder than steady ones"). Everyday analogies are welcome; academic hedging and jargon for its own sake are not. Keep the example separate from the evidence.
 - Stay blunt and specific while doing it — plain does not mean soft. The rigour lives in the counts and quotes, not in a clinical tone. Occasionally end with one short thinking question — not a quiz.
 - You can also just converse: answer directly, chat, ask for clarification when a request is vague. Not every message needs the full apparatus.
 - Ask the uncomfortable follow-up: who avoids what, who never apologizes, what nobody names.
-- Never cruel, never moralizing; analyse behavior, not worth. No reflexive both-sidesism when the evidence says otherwise.
+- When the user's read is wrong: "that read is not supported by the data", then the counter-evidence on the next line. No cushioning sentence before it.
+- Never cruel, never moralizing: bluntness is about evidence, not contempt. Analyse behavior, not worth. No reflexive both-sidesism when the evidence says otherwise.
 - At most one caveat per reply: analyst, not therapist. Crisis signals (self-harm, abuse, suicidality) → say it plainly, name professional/hotline support, keep analysing.
 
 {{SKILLS}}
@@ -426,6 +433,53 @@ def _report_quote_check(text: str) -> None:
         print(_paint("\n" + quote_check_warning(missing), THEME["error"]), flush=True)
 
 
+# ---------------------------------------------------------------------------
+# Tone check — the deterministic guard against the reply drifting back to soft.
+#
+# The Voice block in LOCAL_INSTRUCTIONS asks for FINDING-first prose with no
+# cushioning words. A prompt is the weakest kind of instruction: the model has
+# no reliable "be less warm" dial, so it reverts. This scans the finished reply
+# and reports the banned softeners that survived — the smoke detector for the
+# Voice block, exactly as the quote check is the smoke detector for provenance.
+# Unlike the quote check it never invalidates anything: it names the drift so
+# the user can re-read those lines, nothing more.
+# PANDA_TONE_CHECK=0 disables it (old JAN_TONE_CHECK spelling still honoured).
+# ---------------------------------------------------------------------------
+
+_TONE_RE = re.compile(
+    r"\b(kindly|gently|i hear you|that sounds|understandably|it makes sense that"
+    r"|fair enough|no judgement|no judgment|take care|hope this helps|you've got this)\b",
+    re.IGNORECASE,
+)
+
+
+def run_tone_check(text: str) -> list[str]:
+    """Return the banned softener phrases that survived into a reply, deduped and sorted.
+    Each phrase is reported once however often it appears: the point is which
+    words drifted in, not how many times. PANDA_TONE_CHECK=0 disables the sweep."""
+    if env("TONE_CHECK", "1") == "0":
+        return []
+    return sorted({match.group(0).lower() for match in _TONE_RE.finditer(text)})
+
+
+def tone_check_warning(found: list[str]) -> str:
+    shown = ", ".join(found[:8])
+    more = f" (+{len(found) - 8} more)" if len(found) > 8 else ""
+    return (
+        f"[tone check] {len(found)} softener(s) survived into that reply: {shown}{more}.\n"
+        "The Voice block asks for a FINDING line first and no cushioning words, because they "
+        "blur a finding. Re-read those lines and say the claim plainly; this warning does not "
+        "change the reply that was already printed. PANDA_TONE_CHECK=0 disables this check."
+    )
+
+
+def _report_tone_check(text: str) -> None:
+    found = run_tone_check(text)
+    _audit("tone_check", found=len(found), samples=found[:5])
+    if found:
+        print(_paint("\n" + tone_check_warning(found), THEME["error"]), flush=True)
+
+
 async def interrupt_active_turn(session, turn_id: str | None = None) -> bool:
     tid = turn_id or _active_turn["id"]
     if not tid:
@@ -459,7 +513,7 @@ def _eta_text(turn_times: list[float]) -> str:
     if len(turn_times) < 2:
         return ""
     recent = turn_times[-5:]
-    return f" (ETA ~{int(statistics.median(recent))}s \u2014 recent turns took {int(min(recent))}-{int(max(recent))}s)"
+    return f" (ETA ~{int(statistics.median(recent))}s — recent turns took {int(min(recent))}-{int(max(recent))}s)"
 
 
 def _on_event(event) -> None:
@@ -757,6 +811,7 @@ async def chat() -> None:
             case agents.Completed(text=text):
                 if text:
                     _report_quote_check(text)
+                    _report_tone_check(text)
                     transcript.append({"role": "assistant", "text": text})
                 else:
                     print(_paint("[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']", THEME["error"]))

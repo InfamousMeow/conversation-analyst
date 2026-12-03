@@ -4,6 +4,40 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-04 — voice: warm surface, FINDING first
+
+- **The Voice block now names the register instead of banning one.** The old
+  line asked for "kindly, but without softening" — two pulls that fight, and
+  warmth won the space, which is why the FINDING got buried in cushioning
+  prose. It now asks for a sharp friend who has read the logs: warm on the
+  surface, ruthless on the evidence. Greeting, sign-off, emoji and `:3` are
+  explicitly allowed when they fit, with one exception — never inside a
+  FINDING line or inside a quoted message, so decoration can neither bury the
+  finding nor land inside a quote and trip the provenance guard.
+- **FINDING first.** Every reply opens with one line: the plainest claim the
+  evidence supports. Then the evidence. Short declaratives, one claim per
+  sentence, no "it's worth noting" / "it seems" / "perhaps".
+- **Softeners banned by name:** kindly, gently, I hear you, that sounds,
+  understandably, it makes sense that, fair enough, no judgement, take care,
+  hope this helps. When the user's read is wrong: "that read is not supported
+  by the data", then the counter-evidence on the next line, no cushioning
+  sentence first. "Never cruel, never moralising" stays — bluntness is about
+  evidence, not contempt.
+- **New `[tone check]` guard:** after every reply, scans for those softeners
+  and prints the ones that survived — next to the quote check, audited as
+  `tone_check` in `audit_log.jsonl`, disabled with `PANDA_TONE_CHECK=0`. It
+  reports drift; it never rewrites the reply that was already printed. Same
+  shape as the quote guard, which is the point: a prompt is a promise, a
+  check is evidence.
+- **`JAN_ASSISTANT.md` gets the same swap,** so the paste-in Jan edition
+  can't drift back to the old wording.
+- **Tests:** `test_jan.py` covers a clean reply, each softener, dedupe of
+  repeats, the `PANDA_*` / `JAN_*` switches, the warning text, and that the
+  tone guard and the quote guard stay independent on the same text.
+- **Not yet wired in the GUI:** `jan_gui.py` calls the quote check directly,
+  so the `[tone check]` warning prints in the CLI only until the same three
+  lines go into the GUI's `Completed` branch.
+
 ## 2026-12-04 — markdown in the chat panel
 
 - **PANDA's replies now render instead of showing raw markup:** headings come

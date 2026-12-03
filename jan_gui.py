@@ -1151,7 +1151,7 @@ class AnalystApp:
             self.session = await self.agent.start_session()
         except Exception as error:
             self.q.put(("state", "error"))
-            self.q.put(("chat", "error", f"Could not reach the local server ({error}). Start Ollama (or Jan's Local API Server), then restart this window."))
+            self.q.put(("chat", "error", f"Could not start ({error}). If it mentions a server, start Ollama (or Jan's Local API Server) and restart this window; if it mentions a key, check openrouter_key.txt."))
             return
         # Warm-up: pay the big system-prompt prefill now, behind the connecting
         # panda, instead of during the first real question. The server's prompt

@@ -21,6 +21,25 @@ conversation analyst, with the red panda as its mascot.
   old generic path untouched. Format reports as `instagram_html`.
 - Regression test with a faithful `message_1.html` fixture (mojibake, share,
   unsent, media) added to `test_tools.py`.
+## 2026-12-05 — the reasoning-model fix: sessions stop dying after the first tool call
+
+- **The bug:** on OpenRouter reasoning models (e.g. `radixark/daisyrose-27b`, the
+  replacement for the 429-prone free ERNIE), the turn *after* the first tool
+  call failed permanently with "OpenAI Chat Completions cannot replay assistant
+  content after a tool call" — and auto-recovery could never fix it, because the
+  poisoned message sits in the replayed history and every retry dies on it
+  again. Reasoning models legally interleave thinking text around their tool
+  calls; the completion harness's replay guard is stricter than the OpenAI wire
+  format (which happily accepts content + tool_calls on one assistant message).
+- **Fix 1, tolerant replay:** for every server except `api.openai.com`, the
+  guard is relaxed, so thinking-around-tools history replays instead of
+  killing the session.
+- **Fix 2, `PANDA_REASONING`:** new setting (e.g. `set PANDA_REASONING=low`)
+  dials down models that ship with extended thinking ON at maximum effort —
+  which buries whole replies in an invisible thinking channel (the blank
+  PANDA replies) and bills the hidden tokens. `start-gui-openrouter.bat` now
+  sets `low` by default.
+- Regression tests for both added to `test_jan.py`.
 
 ## 2026-12-04 — the panda on the panel, fixed to size; art pass two
 

@@ -106,10 +106,12 @@ STATUS_PANDA = {
     "reading": "Reading your file",
 }
 
-PANDA_RUST = "#b85c38"
-PANDA_DARK = "#7d3f22"
-PANDA_CREAM = "#f3e3cf"
-PANDA_MASK = "#38251d"
+PANDA_RUST = "#a0522d"   # warm rust-orange fur
+PANDA_DARK = "#2c1a13"   # thin dark outline
+PANDA_CREAM = "#f6dcc8"  # cheeks, muzzle, belly, light tail stripes
+PANDA_MASK = "#3e2723"   # dark chocolate: paws, ear tips, dark tail stripes
+PANDA_EYE = "#241511"    # big shiny eyes, nose, mouth
+PANDA_BLUSH = "#f5b0bd"  # pink blush, sparkles, thought dots
 
 # ---- the red panda ---------------------------------------------------------
 # Design: soft rounded silhouette, warm rust fur, cream cheeks and muzzle,
@@ -565,73 +567,79 @@ class AnalystApp:
         self.root.after(600, self._animate_panda)
 
     # ---- panda drawing: shared parts ------------------------------------
-    # One shared silhouette so every pose reads as the same panda: big rounded
-    # head, compact rust torso, oversized dark paws, striped tail curled around
-    # the feet. Canvas 180x130, ground line y=120, head centre around y=60.
+    # Kawaii chibi style (per reference art): oversized round head, big shiny
+    # dark eyes with white glints, tiny triangle nose, pink blush, rounded
+    # ears with dark tips, cream cheeks and muzzle, small body, and a fluffy
+    # tail striped cream and dark chocolate curled around the feet. Thin dark
+    # outline throughout. Canvas 180x130, ground line y=120, head centre y=60.
 
     def _panda_body(self, canvas, cx: float, base: float, bob: float = 0.0) -> None:
-        """Compact rounded torso with dark haunches; the head sits on top of it."""
-        canvas.create_oval(cx - 26, base - 40 + bob, cx + 26, base + 2 + bob, fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_oval(cx - 20, base - 12 + bob, cx + 20, base + 4 + bob, fill=PANDA_DARK, outline="")
+        """Small chibi torso with a cream belly; the big head sits on top of it."""
+        canvas.create_oval(cx - 20, base - 36 + bob, cx + 20, base + 3 + bob, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_oval(cx - 11, base - 22 + bob, cx + 11, base + 1 + bob, fill=PANDA_CREAM, outline="")
 
-    def _panda_paws(self, canvas, cx: float, base: float, bob: float = 0.0, spread: float = 10) -> None:
-        """Oversized dark front paws; 'tucked' means a smaller spread."""
-        canvas.create_oval(cx - spread - 10, base - 9 + bob, cx - spread + 10, base + 4 + bob, fill=PANDA_DARK, outline="")
-        canvas.create_oval(cx + spread - 10, base - 9 + bob, cx + spread + 10, base + 4 + bob, fill=PANDA_DARK, outline="")
+    def _panda_paws(self, canvas, cx: float, base: float, bob: float = 0.0, spread: float = 9) -> None:
+        """Rounded dark-chocolate front paws; 'tucked' means a smaller spread."""
+        canvas.create_oval(cx - spread - 7, base - 12 + bob, cx - spread + 7, base + 2 + bob, fill=PANDA_MASK, outline=PANDA_DARK)
+        canvas.create_oval(cx + spread - 7, base - 12 + bob, cx + spread + 7, base + 2 + bob, fill=PANDA_MASK, outline=PANDA_DARK)
 
     def _panda_tail(self, canvas, cx: float, base: float, sway: float = 0.0) -> None:
-        """The big striped tail curled around the feet: rings sweeping across the front."""
+        """The fluffy tail curled around the feet: cream and dark-chocolate rings."""
         for index in range(7):
             t = index / 6
-            r = 8 - t * 1.6
-            x0 = cx + 24 - index * 7.6
-            y0 = base + 1 - math.sin(t * math.pi) * 2.5 - sway * (1 - t)
-            colour = PANDA_DARK if index % 2 else PANDA_RUST
-            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=colour, outline="")
+            r = 8 - t * 2.2
+            x0 = cx + 26 - index * 8.4
+            y0 = base - 3 - math.sin(t * math.pi) * 3 - sway * (1 - t)
+            colour = PANDA_MASK if index % 2 == 0 else PANDA_CREAM
+            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=colour, outline=PANDA_DARK)
 
-    def _panda_face(self, canvas, hx: float, hy: float, eyes: str = "open", ears: str = "normal", mouth: str = "smile") -> None:
-        """Simple face: bright eyes with a glint, tiny nose, gentle expression.
-        eyes: open | up | down | closed | happy. ears: normal | perked | twitch | one_down.
-        mouth: smile | open | gentle."""
-        tips = {"normal": (-26, -26), "perked": (-30, -30), "twitch": (-21, -26), "one_down": (-19, -26)}
-        left_tip, right_tip = tips.get(ears, tips["normal"])
-        canvas.create_polygon(hx - 24, hy - 6, hx - 15, hy + left_tip, hx - 4, hy - 12, fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_polygon(hx + 24, hy - 6, hx + 15, hy + right_tip, hx + 4, hy - 12, fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_oval(hx - 19, hy + left_tip + 9, hx - 12, hy + left_tip + 16, fill=PANDA_CREAM, outline="")
-        canvas.create_oval(hx + 12, hy + right_tip + 9, hx + 19, hy + right_tip + 16, fill=PANDA_CREAM, outline="")
-        canvas.create_oval(hx - 27, hy - 22, hx + 27, hy + 22, fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_oval(hx - 20, hy - 15, hx - 6, hy - 6, fill=PANDA_CREAM, outline="")   # brow patches
-        canvas.create_oval(hx + 6, hy - 15, hx + 20, hy - 6, fill=PANDA_CREAM, outline="")
-        canvas.create_oval(hx - 17, hy - 7, hx - 4, hy + 8, fill=PANDA_MASK, outline="")    # dark eye patches
-        canvas.create_oval(hx + 4, hy - 7, hx + 17, hy + 8, fill=PANDA_MASK, outline="")
-        if eyes == "closed":
-            canvas.create_arc(hx - 15, hy - 4, hx - 6, hy + 4, start=190, extent=160, style="arc", outline=PANDA_CREAM, width=2)
-            canvas.create_arc(hx + 6, hy - 4, hx + 15, hy + 4, start=190, extent=160, style="arc", outline=PANDA_CREAM, width=2)
-        elif eyes == "happy":
-            canvas.create_arc(hx - 15, hy - 2, hx - 6, hy + 6, start=15, extent=150, style="arc", outline=PANDA_CREAM, width=2)
-            canvas.create_arc(hx + 6, hy - 2, hx + 15, hy + 6, start=15, extent=150, style="arc", outline=PANDA_CREAM, width=2)
-        else:
-            dy = {"up": -2.5, "down": 2.5}.get(eyes, 0.0)
-            for side in (-1, 1):
-                ex = hx + side * 10.5
-                canvas.create_oval(ex - 4, hy - 5, ex + 4, hy + 3, fill=PANDA_CREAM, outline="")
-                canvas.create_oval(ex - 3, hy - 4 + dy, ex + 2, hy + 1 + dy, fill=PANDA_MASK, outline="")
-                canvas.create_oval(ex - 2.5, hy - 3.5 + dy, ex - 1, hy - 2 + dy, fill=PANDA_CREAM, outline="")  # glint
-        canvas.create_oval(hx - 2.5, hy + 4, hx + 2.5, hy + 7.5, fill=PANDA_MASK, outline="")  # tiny nose
-        if mouth == "open":
-            canvas.create_arc(hx - 5, hy + 8, hx + 5, hy + 16, start=180, extent=180, fill=PANDA_MASK, outline="")
-            canvas.create_oval(hx - 2, hy + 12, hx + 2, hy + 15, fill=PANDA_CREAM, outline="")
-        elif mouth == "gentle":
-            canvas.create_line(hx - 3, hy + 12, hx + 3, hy + 12, fill=PANDA_MASK, width=1)
-        else:
-            canvas.create_arc(hx - 4, hy + 8, hx + 4, hy + 14, start=20, extent=130, style="arc", outline=PANDA_MASK, width=1)
+    def _panda_face(self, canvas, hx: float, hy: float, eyes: str = "open", ears: str = "normal",
+                    mouth: str = "smile", blush: bool = True) -> None:
+        """Kawaii face: big round shiny eyes, tiny triangle nose, blush, gentle
+        expression. eyes: open | up | down | closed | happy.
+        ears: normal | perked | twitch | one_down. mouth: smile | open | gentle."""
+        left_tip = {"normal": -28, "perked": -33, "twitch": -21, "one_down": -17}.get(ears, -28)
+        right_tip = -28
+        for tip_x, tip in ((-16, left_tip), (16, right_tip)):
+            canvas.create_polygon(hx - 26 if tip_x < 0 else hx + 5, hy - 8,
+                                  hx + tip_x, hy + tip,
+                                  hx - 5 if tip_x < 0 else hx + 26, hy - 14,
+                                  fill=PANDA_RUST, outline=PANDA_DARK)
+            canvas.create_oval(hx + tip_x - 3.5, hy + tip + 5, hx + tip_x + 3.5, hy + tip + 11,
+                               fill=PANDA_MASK, outline="")
+        canvas.create_oval(hx - 30, hy - 24, hx + 30, hy + 28, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_oval(hx - 27, hy + 0, hx - 9, hy + 18, fill=PANDA_CREAM, outline="")   # cheeks
+        canvas.create_oval(hx + 9, hy + 0, hx + 27, hy + 18, fill=PANDA_CREAM, outline="")
+        canvas.create_oval(hx - 9, hy + 2, hx + 9, hy + 18, fill=PANDA_CREAM, outline="")    # muzzle
         for side in (-1, 1):
-            canvas.create_line(hx + side * 12, hy + 9, hx + side * 22, hy + 7, fill=PANDA_CREAM, width=1)
-            canvas.create_line(hx + side * 12, hy + 12, hx + side * 21, hy + 13, fill=PANDA_CREAM, width=1)
+            ex = hx + side * 12
+            if eyes == "closed":
+                canvas.create_arc(ex - 6, hy - 8, ex + 6, hy + 2, start=190, extent=160, style="arc",
+                                  outline=PANDA_EYE, width=2)
+            elif eyes == "happy":
+                canvas.create_arc(ex - 6, hy - 8, ex + 6, hy + 2, start=15, extent=150, style="arc",
+                                  outline=PANDA_EYE, width=2)
+            else:
+                dy = {"up": -2.0, "down": 2.0}.get(eyes, 0.0)
+                canvas.create_oval(ex - 6, hy - 10, ex + 6, hy + 2, fill=PANDA_EYE, outline="")
+                canvas.create_oval(ex - 4, hy - 9 + dy, ex - 1, hy - 6 + dy, fill="white", outline="")
+                canvas.create_oval(ex + 1.5, hy - 4 + dy, ex + 3, hy - 2.5 + dy, fill="white", outline="")
+        canvas.create_polygon(hx - 3, hy + 5, hx + 3, hy + 5, hx, hy + 8.5, fill=PANDA_EYE, outline="")  # tiny nose
+        if mouth == "open":
+            canvas.create_arc(hx - 5, hy + 8, hx + 5, hy + 17, start=0, extent=180, fill=PANDA_EYE, outline="")
+            canvas.create_oval(hx - 2, hy + 13, hx + 2, hy + 15.5, fill=PANDA_BLUSH, outline="")
+        elif mouth == "gentle":
+            canvas.create_line(hx - 3, hy + 11, hx + 3, hy + 11, fill=PANDA_EYE, width=1)
+        else:
+            canvas.create_arc(hx - 5, hy + 7, hx + 5, hy + 14, start=20, extent=130, style="arc",
+                              outline=PANDA_EYE, width=1)
+        if blush:
+            canvas.create_oval(hx - 25, hy + 6, hx - 17, hy + 11, fill=PANDA_BLUSH, outline="")
+            canvas.create_oval(hx + 17, hy + 6, hx + 25, hy + 11, fill=PANDA_BLUSH, outline="")
 
     def _sparkle(self, canvas, sx: float, sy: float, r: float) -> None:
-        canvas.create_line(sx - r, sy, sx + r, sy, fill=PANDA_CREAM, width=2)
-        canvas.create_line(sx, sy - r, sx, sy + r, fill=PANDA_CREAM, width=2)
+        canvas.create_line(sx - r, sy, sx + r, sy, fill=PANDA_BLUSH, width=2)
+        canvas.create_line(sx, sy - r, sx, sy + r, fill=PANDA_BLUSH, width=2)
 
     # ---- panda drawing: one method per pose -----------------------------
 
@@ -640,17 +648,22 @@ class AnalystApp:
         canvas, cx, base = self.panda_canvas, 84, 120
         breathe = math.sin(self.panda_phase / 5.0) * 1.2
         canvas.create_oval(cx - 42, 58 + breathe, cx + 42, base + 2, fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_polygon(cx - 30, 66 + breathe, cx - 23, 44 + breathe, cx - 12, 58 + breathe, fill=PANDA_RUST, outline=PANDA_DARK)
-        canvas.create_polygon(cx + 30, 66 + breathe, cx + 23, 44 + breathe, cx + 12, 58 + breathe, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_polygon(cx - 30, 66 + breathe, cx - 23, 44 + breathe, cx - 12, 58 + breathe,
+                              fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_polygon(cx + 30, 66 + breathe, cx + 23, 44 + breathe, cx + 12, 58 + breathe,
+                              fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_oval(cx - 20, 47 + breathe, cx - 14, 53 + breathe, fill=PANDA_MASK, outline="")
+        canvas.create_oval(cx + 14, 47 + breathe, cx + 20, 53 + breathe, fill=PANDA_MASK, outline="")
         canvas.create_oval(cx - 17, 72 + breathe, cx + 17, 100 + breathe, fill=PANDA_CREAM, outline="")
-        canvas.create_arc(cx - 13, 76, cx - 5, 86, start=190, extent=160, style="arc", outline=PANDA_MASK, width=2)
-        canvas.create_arc(cx + 5, 76, cx + 13, 86, start=190, extent=160, style="arc", outline=PANDA_MASK, width=2)
+        canvas.create_arc(cx - 13, 76, cx - 5, 86, start=190, extent=160, style="arc", outline=PANDA_EYE, width=2)
+        canvas.create_arc(cx + 5, 76, cx + 13, 86, start=190, extent=160, style="arc", outline=PANDA_EYE, width=2)
+        canvas.create_polygon(cx - 2.5, 90, cx + 2.5, 90, cx, 93.5, fill=PANDA_EYE, outline="")
         for index in range(4):  # tail curled up over the nose
             r = 7 - index * 0.5
             x0 = cx + 22 - index * 12
             y0 = 104 - index * 2
-            colour = PANDA_DARK if index % 2 else PANDA_RUST
-            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=colour, outline="")
+            colour = PANDA_MASK if index % 2 == 0 else PANDA_CREAM
+            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=colour, outline=PANDA_DARK)
 
     def _panda_listening(self) -> None:
         """idle: leaning forward a little, ears perked, paws tucked, tail around
@@ -662,7 +675,8 @@ class AnalystApp:
         self._panda_body(canvas, 76, base, bob)
         self._panda_paws(canvas, 76, base, bob, spread=8)
         self._panda_tail(canvas, 76, base)
-        self._panda_face(canvas, 83, 60 + bob, eyes="closed" if blink else "open", ears="twitch" if twitch else "perked")
+        self._panda_face(canvas, 82, 60 + bob, eyes="closed" if blink else "open",
+                         ears="twitch" if twitch else "perked")
 
     def _panda_thinking(self) -> None:
         """thinking: one paw under the chin, gaze angled upward, thought dots
@@ -671,17 +685,17 @@ class AnalystApp:
         self._panda_body(canvas, 78, base)
         self._panda_paws(canvas, 78, base, spread=8)
         self._panda_tail(canvas, 78, base)
-        hx, hy = 78, 58
-        canvas.create_oval(hx + 4, hy + 16, hx + 18, hy + 32, fill=PANDA_DARK, outline="")  # paw under the chin
+        hx, hy = 78, 60
+        canvas.create_oval(hx + 4, hy + 18, hx + 18, hy + 34, fill=PANDA_MASK, outline=PANDA_DARK)  # paw under the chin
         self._panda_face(canvas, hx, hy, eyes="up", mouth="gentle")
         for index in range(3):
             lift = ((self.panda_phase + index * 2) % 6) * 1.1
             r = 3 - index * 0.6
-            x0 = hx + 20 + index * 9
-            y0 = hy - 30 - lift
-            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=PANDA_CREAM, outline=PANDA_DARK)
+            x0 = hx + 22 + index * 9
+            y0 = hy - 32 - lift
+            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=PANDA_BLUSH, outline=PANDA_DARK)
         if self.panda_phase % 6 == 0:
-            self._sparkle(canvas, hx + 30, hy - 34, 4)
+            self._sparkle(canvas, hx + 32, hy - 36, 4)
 
     def _panda_working(self) -> None:
         """working: holding a little clipboard, eyes on it, a slow tick of the
@@ -689,14 +703,14 @@ class AnalystApp:
         canvas, base = self.panda_canvas, 120
         self._panda_body(canvas, 78, base)
         self._panda_tail(canvas, 78, base)
-        hx, hy = 78, 58
-        self._panda_face(canvas, hx, hy, eyes="down", mouth="gentle")
-        canvas.create_rectangle(hx - 14, hy + 20, hx + 14, hy + 48, fill=PANDA_CREAM, outline=PANDA_DARK)
+        hx, hy = 78, 60
+        self._panda_face(canvas, hx, hy, eyes="down", mouth="gentle", blush=False)
+        canvas.create_rectangle(hx - 14, hy + 22, hx + 14, hy + 50, fill=PANDA_CREAM, outline=PANDA_DARK)
         done_lines = 1 + (self.panda_phase % 3)
         for line_index in range(done_lines):
-            y0 = hy + 27 + line_index * 7
+            y0 = hy + 29 + line_index * 7
             canvas.create_line(hx - 9, y0, hx + 9, y0, fill=PANDA_MASK, width=1)
-        self._panda_paws(canvas, hx, hy + 40, spread=11)
+        self._panda_paws(canvas, hx, hy + 42, spread=11)
 
     def _panda_oops(self) -> None:
         """error: head tilted, one ear lowered, one paw lifted in a friendly
@@ -705,10 +719,10 @@ class AnalystApp:
         self._panda_body(canvas, 78, base)
         self._panda_paws(canvas, 78, base, spread=8)
         self._panda_tail(canvas, 78, base)
-        hx, hy = 84, 58
-        canvas.create_oval(hx + 22, hy + 10, hx + 36, hy + 24, fill=PANDA_DARK, outline="")  # raised paw
+        hx, hy = 84, 60
+        canvas.create_oval(hx + 22, hy + 8, hx + 36, hy + 22, fill=PANDA_MASK, outline=PANDA_DARK)  # raised paw
         self._panda_face(canvas, hx, hy, eyes="open", ears="one_down", mouth="smile")
-        canvas.create_text(hx + 40, hy - 24, text="?", fill=PANDA_CREAM, font=("Segoe UI", 12, "bold"))
+        canvas.create_text(hx + 40, hy - 24, text="?", fill=PANDA_RUST, font=("Segoe UI", 12, "bold"))
 
     def _panda_success(self) -> None:
         """happy: upright, one paw raised high, open smile, a small bounce and
@@ -717,8 +731,8 @@ class AnalystApp:
         hop = abs(math.sin(self.panda_phase / 1.6)) * 3
         self._panda_body(canvas, 78, base - hop)
         self._panda_tail(canvas, 78, base, sway=1.5)
-        hx, hy = 78, 58 - hop
-        canvas.create_oval(hx + 24, hy - 18, hx + 38, hy - 4, fill=PANDA_DARK, outline="")  # paw raised high
+        hx, hy = 78, 60 - hop
+        canvas.create_oval(hx + 24, hy - 16, hx + 38, hy - 2, fill=PANDA_MASK, outline=PANDA_DARK)  # paw raised high
         self._panda_face(canvas, hx, hy, eyes="happy", mouth="open")
         if self.panda_phase % 2 == 0:
             self._sparkle(canvas, hx - 30, hy - 26, 4)
@@ -728,12 +742,12 @@ class AnalystApp:
         canvas, base = self.panda_canvas, 120
         self._panda_body(canvas, 78, base)
         self._panda_tail(canvas, 78, base)
-        hx, hy = 78, 58
-        self._panda_face(canvas, hx, hy, eyes="down", mouth="gentle")
-        canvas.create_rectangle(hx - 13, hy + 22, hx + 13, hy + 48, fill=PANDA_CREAM, outline=PANDA_DARK)
-        for line_y in (hy + 30, hy + 36, hy + 42):
+        hx, hy = 78, 60
+        self._panda_face(canvas, hx, hy, eyes="down", mouth="gentle", blush=False)
+        canvas.create_rectangle(hx - 13, hy + 24, hx + 13, hy + 50, fill=PANDA_CREAM, outline=PANDA_DARK)
+        for line_y in (hy + 32, hy + 38, hy + 44):
             canvas.create_line(hx - 8, line_y, hx + 8, line_y, fill=PANDA_MASK, width=1)
-        self._panda_paws(canvas, hx, hy + 46, spread=12)
+        self._panda_paws(canvas, hx, hy + 48, spread=12)
 
     # ---- theming --------------------------------------------------------
 

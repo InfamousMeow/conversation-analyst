@@ -16,6 +16,8 @@ Optional environment variables (PANDA_*; the older JAN_* spellings still work):
   PANDA_TURN_SECONDS    cancel a turn that has run this long with no result, 0 disables (default 600)
   PANDA_QUOTE_CHECK     1 (default) flags quoted strings that trace to no source, 0 disables
   PANDA_TONE_CHECK      1 (default) flags banned softeners that survive a reply, 0 disables
+  PANDA_REASONING       reasoning effort for models that think by default (e.g. set "low"
+                        for radixark/daisyrose-27b on OpenRouter; unset = model default)
 """
 
 import asyncio
@@ -130,11 +132,66 @@ class JanCompletionConfig(CompletionConfigBase):
     def build_provider(self) -> CompletionProvider:
         # env() resolves PANDA_API_KEY first and still honours the older
         # JAN_API_KEY spelling; local servers ignore the key entirely.
+        _install_tolerant_replay(self.base_url)
         return OpenAICompletionProvider(
             api_key=env("API_KEY", "jan"),
             model=self.model,
             base_url=self.base_url,
+            reasoning=_reasoning_setting(env("REASONING")),
         )
+
+
+# Reasoning effort, translated from what a human would type into what the
+# completion wire accepts. Models like radixark/daisyrose-27b ship with
+# extended thinking switched ON by default (at maximum effort), which buries
+# whole replies in an invisible thinking channel and, worse, makes the model
+# interleave thinking around its tool calls - see _install_tolerant_replay.
+_REASONING_ALIASES = {
+    "off": "off",
+    "none": "off",
+    "minimal": "low",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+}
+
+
+def _reasoning_setting(raw: str | None) -> str | None:
+    """Translate PANDA_REASONING into a reasoning setting (None = model default)."""
+    if not raw or not raw.strip():
+        return None
+    setting = _REASONING_ALIASES.get(raw.strip().lower())
+    if setting is None:
+        print(_paint(f"Ignoring unknown PANDA_REASONING={raw!r}; use one of: " + ", ".join(_REASONING_ALIASES), THEME["error"]))
+        return None
+    return setting
+
+
+def _install_tolerant_replay(base_url: str) -> None:
+    """Let third-party OpenAI-compatible servers replay thinking-around-tools history.
+
+    The completion harness refuses to send an assistant message that contains
+    any content after its tool call ('cannot replay assistant content after a
+    tool call'). Reasoning models served through routers like OpenRouter legally
+    interleave thinking text around tool calls, so the turn AFTER such a model
+    calls a tool fails forever - the poisoned message sits in the replayed
+    history and every retry dies on it. The OpenAI chat wire format itself
+    accepts an assistant message that carries both content and tool_calls, so
+    for non-OpenAI servers we simply stop enforcing the stricter-than-wire
+    rule. api.openai.com keeps the harness's own strict behaviour.
+    """
+    if not base_url or "api.openai.com" in base_url:
+        return
+    try:
+        from mistralai.vibe.harness.runtime.completion.providers import utils as _provider_utils
+    except Exception:
+        return
+    if getattr(_provider_utils, "_panda_tolerant_replay", False):
+        return
+    _provider_utils.require_terminal_assistant_tool_calls = lambda provider, part: None
+    _provider_utils._panda_tolerant_replay = True
 
 
 @agents.tool(model_access="direct")

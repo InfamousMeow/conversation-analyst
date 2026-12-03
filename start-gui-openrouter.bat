@@ -24,6 +24,10 @@ set PANDA_API_KEY=
 set PANDA_MODEL=openrouter/free
 set PANDA_CONTEXT_WINDOW=32768
 set PANDA_TURN_SECONDS=300
+rem Reasoning models (e.g. radixark/daisyrose-27b) think by default at maximum
+rem effort, which is slow and bills extra. "low" keeps them usable. Delete or
+rem change this line if a future model dislikes it.
+set PANDA_REASONING=low
 
 if not exist openrouter_key.txt goto nokey
 set /p PANDA_API_KEY=<openrouter_key.txt

@@ -4,6 +4,16 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-04 — the amber skin, actually delivered (v2)
+
+- The v2 rewrite of the owner's hand-drawn panda was pushed 16 minutes *after*
+  PR #6 was merged, so it never reached main — every ZIP since then shipped the
+  first-attempt render (no glasses, no brow circles, oval blush). This branch
+  delivers that v2 commit onto current main, plus two visibility fixes found
+  while verifying it against the owner's spec: the white eyebrow circles are
+  now eye-sized and the cheek blush is a true archimedean spiral in a deeper
+  rose, so the swirl reads at sprite size instead of aliasing into a plain oval.
+
 ## 2026-12-04 — quote check: live-session regression pinned
 
 - The owner's real session hit the exact false positive the span fix (PR #3)

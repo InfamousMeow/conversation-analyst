@@ -10,3 +10,4 @@ openrouter_key.txt
 openrouter_model.txt
 redact_terms.txt
 audit_log.jsonl
+.vibe/

@@ -4,6 +4,23 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-04 — the panda on the panel, fixed to size; art pass two
+
+- **Display fix (the bug behind "the panda is so big" and "resting is just a
+  face"):** the skin PNGs are 400x400 but the panel canvas is 180x130, and the
+  GUI drew them full-size — so the panel showed a centre-crop of a giant
+  panda. Every loaded panda image (skin art or user-dropped files) is now
+  fitted to a 112px display box, smooth-resized via PIL when available and
+  integer-subsampled otherwise.
+- **Art pass two, from the owner's DMC palette reference** (976 golden brown
+  coat, 434 light brown, 3024 cream, 3857 rosewood blush, 938 coffee brown
+  outline): big white eye circles with big dark pupils behind the glasses,
+  a dark red-panda eye-patch marking (tear streak) behind the eyes, tails
+  redrawn as ONE connected striped limb (spine + outline pass + rings, and
+  every tail path now starts inside the body), and the resting pose rebuilt —
+  a separate head circle with attached ears resting on the curled body, tail
+  wrapped across the front, so head, body and tail each keep their outline.
+
 ## 2026-12-04 — the amber skin, actually delivered (v2)
 
 - The v2 rewrite of the owner's hand-drawn panda was pushed 16 minutes *after*

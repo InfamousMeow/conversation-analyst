@@ -201,6 +201,38 @@ def _panda_shared_image() -> str | None:
     return None
 
 
+# Display box for skin/user panda PNGs. The panel canvas is 180x130 and the
+# skin art files are 400x400: drawing one at full size crops a giant face
+# into the panel (observed live — the resting pose showed as a face with no
+# body, because the body was off-canvas). Fit every loaded image to this box.
+PANDA_IMAGE_BOX = 112
+
+
+def _fit_panda_photo(path: str) -> object | None:
+    """Load a panda PNG scaled down to PANDA_IMAGE_BOX. PIL smooth-resizes when
+    it is installed; integer subsample keeps tk-only installs working. Any
+    failure returns None so the drawn panda fallback still applies."""
+    try:
+        raw = tk.PhotoImage(file=path)
+        w, h = raw.width(), raw.height()
+        box = PANDA_IMAGE_BOX
+        if w <= box and h <= box:
+            return raw
+        try:
+            from PIL import Image, ImageTk  # optional dependency
+            with Image.open(path) as im:
+                scale = box / max(w, h)
+                resized = im.convert("RGBA").resize(
+                    (max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS
+                )
+            return ImageTk.PhotoImage(resized)
+        except Exception:
+            factor = max(1, -(-max(w, h) // box))  # ceil division
+            return raw.subsample(factor, factor)
+    except Exception:
+        return None
+
+
 def _strip_md(line: str) -> str:
     line = line.replace("**", "").replace("`", "").replace("*", "")
     return line.lstrip("-• ").strip()
@@ -382,18 +414,17 @@ class AnalystApp:
         for _pose in PANDA_POSES:
             _path = _panda_specific_image(_pose, PANDA_POSE_DRAWERS.get(_pose, "").replace("_panda_", ""))
             if _path:
-                try:
-                    self.panda_images[_pose] = tk.PhotoImage(file=_path)
-                except Exception:
-                    pass  # unreadable image -> fall back to the drawn panda
+                _photo = _fit_panda_photo(_path)
+                if _photo is not None:
+                    self.panda_images[_pose] = _photo
+                # unreadable/unscaleable image -> fall back to the drawn panda
         _shared = _panda_shared_image()
         if _shared:
             for _pose in PANDA_POSES:
                 if _pose not in self.panda_images:
-                    try:
-                        self.panda_images[_pose] = tk.PhotoImage(file=_shared)
-                    except Exception:
-                        pass
+                    _photo = _fit_panda_photo(_shared)
+                    if _photo is not None:
+                        self.panda_images[_pose] = _photo
         self._live_entry_id: str | None = None
         self._live_buffer = ""
         self._live_start = "1.0"

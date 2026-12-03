@@ -34,6 +34,29 @@ IG_HTML = """<html><body>
 <div>John Smith</div><div>sorry, been swamped. I'm fine</div><div>Sent: 26 Jun 2023, 09:02</div>
 </body></html>"""
 
+# Real Instagram export shape (message_N.html): the whole conversation is one
+# JSON blob inside <script type="application/json">, with millisecond
+# timestamps, share/media entries and Instagram's Latin-1 mojibake. Fully
+# fictional: Rowan and Marlow plan a ceramic-studio visit.
+def _ig_json_html() -> str:
+    import json as _json
+    data = {
+        "participants": [{"name": "spomgebop1926"}, {"name": "mudflaps1.0"}],
+        "messages": [
+            {"sender_name": "mudflaps1.0", "timestamp_ms": 1735000000000, "content": "caf\u00c3\u00a9 at the studio? (mojibake for caf\u00e9)"},
+            {"sender_name": "spomgebop1926", "timestamp_ms": 1735000060000, "content": "yes!! booking for saturday"},
+            {"sender_name": "mudflaps1.0", "timestamp_ms": 1735000120000, "share": {"link": "https://example.com/studio", "share_text": "Ceramic Studio \u2013 \u00c3\u00a9toile"}},
+            {"sender_name": "spomgebop1926", "timestamp_ms": 1735000180000, "is_unsent": True},
+            {"sender_name": "mudflaps1.0", "timestamp_ms": 1735000240000, "media": {"uri": "media/others/123.jpg", "creation_timestamp": 1735000000}},
+        ],
+    }
+    blob = _json.dumps(data).replace("</", "<\\/")
+    return (
+        "<!DOCTYPE html><html><head><meta charset='utf-8' /></head><body>"
+        f"<script type=\"application/json\">{blob}</script>"
+        "</body></html>"
+    )
+
 DCE_TXT = """[31-Dec-25 11:59 PM] Jane: merry christmas eve!
 [01-Jan-26 12:01 AM] John: happy new year
 [01-Jan-26 12:03 AM] Jane: you stayed up too
@@ -234,6 +257,25 @@ async def run() -> None:
     assert ig["message_count"] == 3, ig
     assert ig["speakers"] == ["Jane Doe", "John Smith"], ig
     assert ig["time_range"]["first"] == "2023-06-25 14:32" and ig["time_range"]["last"] == "2023-06-26 09:02", ig
+
+    # Real Instagram export (message_N.html): JSON blob in a script tag.
+    # Millisecond timestamps become datetimes, mojibake is repaired
+    # ('caf\u00c3\u00a9' -> 'caf\u00e9'), and share/unsent/media entries keep their
+    # place in the timeline instead of vanishing.
+    ig_real = await main.load_conversation_file(
+        file_id="f7", title="message_1.html", content_b64=base64.b64encode(_ig_json_html().encode()).decode(), mime_type="text/html"
+    )
+    assert ig_real["format"] == "instagram_html", ig_real
+    assert ig_real["message_count"] == 5, ig_real
+    assert sorted(ig_real["speakers"]) == ["mudflaps1.0", "spomgebop1926"], ig_real
+    from datetime import datetime as _dt
+    expected_first = _dt.fromtimestamp(1735000000000 / 1000).strftime("%Y-%m-%d %H:%M")
+    assert ig_real["time_range"]["first"] == expected_first, ig_real["time_range"]
+    real_messages = (await main.list_messages(dataset_id=ig_real["dataset_id"], limit=5))["messages"]
+    assert "caf\u00e9 at the studio" in real_messages[0]["text"], real_messages[0]
+    assert "Ceramic Studio \u2013 \u00e9toile" in real_messages[2]["text"], real_messages[2]
+    assert real_messages[3]["text"] == "[message unsent]", real_messages[3]
+    assert real_messages[4]["text"] == "[media attachment]", real_messages[4]
 
     dce = await main.load_conversation_file(
         file_id="f5", title="channel.txt", content_b64=base64.b64encode(DCE_TXT.encode()).decode()

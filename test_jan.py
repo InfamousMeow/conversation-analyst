@@ -129,6 +129,29 @@ async def run() -> None:
         jan_chat.run_quote_check('"no one told me being an adult would be this expensive" 5 (Amber 2, B 3), (1:44) → Amber.') != []
     )
 
+    # Live-session regression: a short quoted word used as a statistic subject
+    # ("you" at 36.91 per 1,000 words ...) sitting between a real quote and
+    # another short quote ("Mayhaps") must not yield the statistics prose as a
+    # fragment. The pre-span-fix regex matched from the closing quote of "you"
+    # to the opening quote of "Mayhaps" and flagged the whole sentence's
+    # linguistic_markers figures as a memory-spliced quote.
+    jan_chat.reset_quote_corpus()
+    jan_chat.remember_quote_source(
+        'B: "Maybe this is why you face internal conflict as well, you seek parity and '
+        'understanding for equal, level ground but also you seek the underlying domination '
+        'of being in control of the situation".'
+    )
+    henchman_stats = (
+        "B is the one who converts her metaphor into a deficit \u2014 \"Maybe this is why you face "
+        "internal conflict as well, you seek parity and understanding for equal, level ground "
+        "but also you seek the underlying domination of being in control of the situation\" (1:27). "
+        "Across the file B asks 113 questions to Amber's 405 (linguistic_markers) and uses \"you\" "
+        "at 36.91 per 1,000 words against her 24.06. That's not curiosity, it's an interrogation "
+        "format \u2014 Socrates with a scoreboard. And her reply to being read is \"Mayhaps\" (1:31)."
+    )
+    assert jan_chat.run_quote_check(henchman_stats) == [], jan_chat.run_quote_check(henchman_stats)
+    assert not any("36.91" in m for m in jan_chat.run_quote_check(henchman_stats))
+
     # Code blocks are not quote sources of the reply under test (tool narration
     # in fences must not count), and PANDA_QUOTE_CHECK=0 disables the sweep.
     os.environ["PANDA_QUOTE_CHECK"] = "0"

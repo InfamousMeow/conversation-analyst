@@ -60,6 +60,21 @@ conversation analyst, with the red panda as its mascot.
   the guard correctly caught 62 fabricated quotes — but the noise that made the
   warning easy to ignore is gone.
 
+## 2026-12-04 — the amber skin (the owner's own panda)
+
+- **Your hand-drawn red panda designs are now the mascot:** the six drawings
+  from the sketch page (sitting with paws on the belly, curled resting ball,
+  listening, thinking, working, hunched reading) were redrawn in colour in the
+  rust / cream / chocolate palette — big round eyes with glints, pointed ears
+  with chocolate inner detail, oval nose, slightly open mouth, striped tail —
+  and live in `panda_skins/amber/` (one PNG per pose plus a `preview.png`
+  contact sheet and the `generate.py` renderer so the colours can be tweaked).
+- **Skins are now one word to switch:** `panda_skin.txt` next to `jan_gui.py`
+  names the active skin (starts as `amber`); `none` returns to the drawn art.
+  `PANDA_SKIN` environment variable overrides it. Files you drop into `panda/`
+  yourself still win over everything, and the drawn art stays as the fallback
+  if a skin PNG is missing.
+
 ## 2026-12-03 — the PANDA release
 
 - **Quote provenance (anti-hallucination guard):** ends "memory splicing" — the

@@ -243,7 +243,22 @@ def run() -> None:
             assert jan_gui._panda_specific_image("idle", "listening") == os.path.abspath(name), name
         finally:
             os.remove(name)
-    assert jan_gui._panda_specific_image("idle", "listening") is None
+    # User-dropped files win over the active skin; with no dropped files the
+    # lookup falls through to the skin folder, and a pose the skin lacks -> None.
+    old_skin = os.environ.get("PANDA_SKIN")
+    os.environ["PANDA_SKIN"] = "nosuchskin"
+    try:
+        assert jan_gui._panda_specific_image("no_such_pose") is None
+        skin_dir = os.path.join(os.path.dirname(os.path.abspath(jan_gui.__file__)), "panda_skins", "amber")
+        if os.path.isdir(skin_dir):
+            os.environ["PANDA_SKIN"] = "amber"
+            hit = jan_gui._panda_specific_image("idle", "listening")
+            assert hit and os.path.join("panda_skins", "amber") in hit, hit
+    finally:
+        if old_skin is None:
+            os.environ.pop("PANDA_SKIN", None)
+        else:
+            os.environ["PANDA_SKIN"] = old_skin
 
     app._animate_panda()
     app._send()

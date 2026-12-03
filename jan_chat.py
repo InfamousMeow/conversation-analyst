@@ -340,7 +340,16 @@ def _track_turn(event) -> None:
 
 _QUOTE_CORPUS_MAX_CHARS = 2_000_000
 _QUOTE_CORPUS: list[str] = []
-_QUOTE_SPAN_RE = re.compile(r'["\u201c\u201d]([^"\u201c\u201d\n]{8,600})["\u201c\u201d]')
+# A quoted string must be a *string inside quotes*, not the prose between two
+# adjacent quotes: the opening quote mark has to follow start-of-text, whitespace
+# or an opening bracket, and the closing quote mark has to precede whitespace,
+# a closing/separator punctuation mark or end-of-text. Without these anchors the
+# regex read '"..." 5 (Amber 2, B 3), "..."' as also containing the fragment
+# '5 (Amber 2, B 3),' and '(1:44) → Amber:' — prose between quotes — and flagged
+# it as untraceable, drowning real splicing alarms in false positives.
+_QUOTE_SPAN_RE = re.compile(
+    r'(?:\A|(?<=[\s([{\u201c]))["\u201c]([^"\u201c\u201d\n]{8,600})["\u201d](?=[\s)\]},.;:!?*\u2014\u2013\u2026"]|\Z)'
+)
 _ELLIPSIS_RE = re.compile(r"\s*(?:\.{2,}|\u2026)\s*")
 
 

@@ -16,6 +16,16 @@ conversation analyst, with the red panda as its mascot.
   text — only the display changed. Inline underscores inside words
   (`message_index`) are never mistaken for italics.
 
+## 2026-12-04 — quote-check false positives fixed
+
+- **The `[quote check]` warning now only flags real quoted strings:** the span
+  regex treated every quote mark as a potential opening quote, so prose sitting
+  *between* two genuine quotes (counts like `5 (Amber 2, B 3),`, timeline
+  arrows like `(1:20) → Amber:`) got flagged as untraceable fragments. Real
+  splicing alarms still fire exactly as before — in a live long-session audit
+  the guard correctly caught 62 fabricated quotes — but the noise that made the
+  warning easy to ignore is gone.
+
 ## 2026-12-03 — the PANDA release
 
 - **Quote provenance (anti-hallucination guard):** ends "memory splicing" — the

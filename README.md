@@ -131,9 +131,22 @@ lines). Click an interpretation to expand the exact quoted wording that
 prompted it, and right-click any card line, quote or card title to copy it
 (copy this text / this card / all three cards) — card text is plain Labels,
 so copying goes through that menu; the panda announces "copied to clipboard
-:3" when it lands. A small red panda sits above the cards: asleep while connecting,
-alert while listening, tail swaying while thinking, ears flat when something
-went wrong. The window is sized to fit your screen (Windows display scaling can
+:3" when it lands. A small red panda sits above the cards, one pose per
+situation and always with a text label underneath (the drawing never carries
+status alone): curled up resting while connecting, leaning in and listening
+while idle, paw under chin while thinking, clipboard out while working, a
+friendly head-tilt on errors, a brief paw-raised bounce when a reply lands,
+and holding-your-file while a file loads. While the analyst runs its tools a
+progress line under the panda names the current step, and a **Stop** button
+next to Send halts the running turn — everything already found stays in
+memory and you can redirect it or say "continue". On windows narrower than
+900 px the panda drawing collapses into its status label so the chat keeps
+the room. Want a different panda? Drop your own PNGs next to the app (or in
+a `panda/` folder): `panda_resting.png`, `panda_listening.png`,
+`panda_thinking.png`, `panda_working.png`, `panda_oops.png`,
+`panda_success.png`, `panda_reading.png`, or one `panda.png` for every pose
+(around 180×130 px). `fixtures/panda_poses_preview.png` shows the seven
+drawn poses. The window is sized to fit your screen (Windows display scaling can
 make a fixed size overflow a laptop panel), the reading panel width adapts to
 the screen, and the panel scrolls with the mouse wheel when the cards run long.
 The default theme is deep plum with lavender panels, warm cream

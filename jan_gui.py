@@ -4,7 +4,18 @@ Same brain as jan_chat.py (same tools, same persona), but in a calm editorial
 window: the conversation in the centre, a reading panel on the right with
 cards for "What I noticed", "Possible interpretations" and "Other
 explanations" (each interpretation expands to show the wording that prompted
-it), and a small red panda whose pose tells you what the analyst is doing.
+it), and a red panda whose pose tells you what the analyst is doing — always
+together with a text label, never by the drawing alone: curled up resting
+while connecting, leaning in and listening while idle, paw under chin while
+thinking, clipboard out while working (with a progress line under the panda),
+a friendly head-tilt on errors, a brief paw-raised bounce when a reply lands,
+and holding-your-file while a file loads. A Stop button next to Send halts the
+current turn without losing what was found. On narrow windows the panda
+collapses into its status label so the chat keeps the room. Draw it yourself
+instead by dropping PNGs (panda_resting.png, panda_listening.png,
+panda_thinking.png, panda_working.png, panda_oops.png, panda_success.png,
+panda_reading.png — or one panda.png for all poses) next to this file or into
+a 'panda/' folder — see PANDA_POSE_DRAWERS to edit the drawn poses.
 The model still runs on your PC — nothing leaves your machine.
 
 Run:  start-gui.bat   (or:  uv run python jan_gui.py)
@@ -84,16 +95,73 @@ def _save_gui_theme(name: str) -> None:
         pass
 
 STATUS_PANDA = {
-    "connecting": "waking up…",
-    "thinking": "deep in thought",
-    "idle": "listening",
-    "error": "startled — see the message",
+    "connecting": "Resting — waking up…",
+    "thinking": "Thinking",
+    "working": "Working — running a check",
+    "idle": "Listening",
+    "error": "Hmm — see the message",
+    "happy": "Done :3",
+    "reading": "Reading your file",
 }
 
 PANDA_RUST = "#b85c38"
 PANDA_DARK = "#7d3f22"
 PANDA_CREAM = "#f3e3cf"
 PANDA_MASK = "#38251d"
+
+# ---- the red panda ---------------------------------------------------------
+# Design: soft rounded silhouette, warm rust fur, cream cheeks and muzzle,
+# dark chocolate paws and eye patches, big striped tail curled around the
+# feet, oversized head and paws, simple face (bright eyes, tiny nose, gentle
+# expression). One pose per situation, and the text label under the panda
+# always names it — the drawing never carries status alone.
+#
+# Two ways to edit it:
+#
+# 1. WITHOUT CODE — drop PNGs next to this file (or in a 'panda/' folder):
+#      panda_resting.png, panda_listening.png, panda_thinking.png,
+#      panda_working.png, panda_oops.png, panda_success.png, panda_reading.png
+#    (or a single panda.png used for every pose). Around 180x130 px works
+#    best. Your art replaces the drawing below, pose by pose.
+#
+# 2. IN CODE — each pose is its own small method (see PANDA_POSE_DRAWERS),
+#    built from the shared helpers _panda_body, _panda_tail, _panda_face and
+#    _sparkle. Colours are the PANDA_* constants above; the canvas is 180 wide
+#    and 130 tall, the ground line is y=120, the head centre is usually y=62.
+#    Motion is restrained: gentle breathing, a blink every few seconds, an ear
+#    twitch now and then — no constant bobbing.
+
+PANDA_POSES = ("connecting", "idle", "thinking", "working", "error", "happy", "reading")
+PANDA_POSE_DRAWERS = {
+    "connecting": "_panda_resting",
+    "idle": "_panda_listening",
+    "thinking": "_panda_thinking",
+    "working": "_panda_working",
+    "error": "_panda_oops",
+    "happy": "_panda_success",
+    "reading": "_panda_reading",
+}
+
+
+def _panda_specific_image(pose: str) -> str | None:
+    """Path of a pose-specific custom PNG, if the user dropped one in."""
+    base = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (
+        os.path.join(base, "panda", f"panda_{pose}.png"),
+        os.path.join(base, f"panda_{pose}.png"),
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _panda_shared_image() -> str | None:
+    """Path of a single custom PNG used for every pose (panda.png)."""
+    base = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.path.join(base, "panda", "panda.png"), os.path.join(base, "panda.png")):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
 
 
 def _strip_md(line: str) -> str:
@@ -155,6 +223,23 @@ class AnalystApp:
         self.card_rows: list[list] = []
         self.panda_phase = 0
         self.panda_state = "connecting"
+        self._stop_requested = False
+        self.panda_images: dict[str, object] = {}
+        for _pose in PANDA_POSES:
+            _path = _panda_specific_image(_pose)
+            if _path:
+                try:
+                    self.panda_images[_pose] = tk.PhotoImage(file=_path)
+                except Exception:
+                    pass  # unreadable image -> fall back to the drawn panda
+        _shared = _panda_shared_image()
+        if _shared:
+            for _pose in PANDA_POSES:
+                if _pose not in self.panda_images:
+                    try:
+                        self.panda_images[_pose] = tk.PhotoImage(file=_shared)
+                    except Exception:
+                        pass
         self._live_entry_id: str | None = None
         self._live_buffer = ""
         self._live_start = "1.0"
@@ -215,7 +300,7 @@ class AnalystApp:
         self.model_label = tk.Label(header, text="", anchor="e", font=self.font_small)
         self.model_label.pack(side="right")
 
-        self.chat = ScrolledText(centre, wrap="word", state="disabled", padx=16, pady=12, relief="flat", font=self.font_body)
+        self.chat = ScrolledText(centre, wrap="word", state="disabled", padx=24, pady=16, relief="flat", font=self.font_body)
         self.chat.grid(row=1, column=0, sticky="nsew")
         for tag in ("user", "assistant", "system", "tool", "error", "ok", "stamp", "sender_user", "sender_analyst"):
             self.chat.tag_configure(tag)
@@ -234,6 +319,8 @@ class AnalystApp:
         buttons.grid(row=0, column=1, sticky="ns", padx=(10, 0))
         self.send_button = tk.Button(buttons, text="Send", width=11, relief="flat", cursor="hand2", command=self._send)
         self.send_button.pack(fill="x")
+        self.stop_button = tk.Button(buttons, text="Stop", width=11, relief="flat", cursor="hand2", state="disabled", command=self._stop_turn)
+        self.stop_button.pack(fill="x", pady=(6, 0))
         self.save_button = tk.Button(buttons, text="Save chat", width=11, relief="flat", cursor="hand2", command=self._on_save)
         self.save_button.pack(fill="x", pady=(6, 0))
 
@@ -251,10 +338,12 @@ class AnalystApp:
         self.panel.grid_propagate(False)
         self.panel.columnconfigure(0, weight=1)
 
+        # the panda docks at the lower end of the panel: character, not chrome.
+        # The reading cards take the space; a text label under the panda always
+        # names the pose (status is never carried by the drawing alone).
         self.panda_canvas = tk.Canvas(self.panel, width=180, height=130, highlightthickness=0, bd=0)
-        self.panda_canvas.grid(row=0, column=0, pady=(2, 0))
         self.panda_label = tk.Label(self.panel, text=STATUS_PANDA["connecting"], anchor="center", font=self.font_small)
-        self.panda_label.grid(row=1, column=0, sticky="ew")
+        self.progress_label = tk.Label(self.panel, text="", anchor="center", font=self.font_small)
 
         # scrollable reading panel: the cards must be reachable even when they
         # overflow the window height
@@ -263,9 +352,14 @@ class AnalystApp:
         self.cards_holder = tk.Frame(self.cards_canvas)
         self.cards_canvas.create_window((0, 0), window=self.cards_holder, anchor="nw", tags="holder")
         self.cards_canvas.configure(yscrollcommand=self.cards_scroll.set)
-        self.cards_canvas.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
-        self.cards_scroll.grid(row=2, column=1, sticky="ns", pady=(10, 0))
-        self.panel.rowconfigure(2, weight=1)
+        self.cards_canvas.grid(row=0, column=0, sticky="nsew", pady=(0, 6))
+        self.cards_scroll.grid(row=0, column=1, sticky="ns", pady=(0, 6))
+        self.panel.rowconfigure(0, weight=1)
+        self.panda_canvas.grid(row=1, column=0, pady=(6, 0))
+        self.panda_label.grid(row=2, column=0, sticky="ew")
+        self.progress_label.grid(row=3, column=0, sticky="ew", pady=(0, 4))
+        self._panda_compact = False
+        self.root.bind("<Configure>", self._on_resize)
         self.cards_holder.columnconfigure(0, weight=1)
         self.cards_holder.bind(
             "<Configure>",
@@ -286,6 +380,28 @@ class AnalystApp:
         self._fill_card(self.card_notice, ["Nothing yet — the analyst adds observations here as it reads."], None)
         self._fill_card(self.card_interp, ["Interpretations appear here once the analyst makes them, with confidence labels."], None)
         self._fill_card(self.card_alt, ["When the evidence is ambiguous, rival readings land here."], None)
+
+    def _on_resize(self, event) -> None:
+        """Small windows collapse the panda into a text-only status, so the chat keeps its room."""
+        if event.widget is not self.root:
+            return
+        compact = self.root.winfo_width() < 900
+        if compact != self._panda_compact:
+            self._panda_compact = compact
+            if compact:
+                self.panda_canvas.grid_remove()
+            else:
+                self.panda_canvas.grid()
+
+    def _stop_turn(self) -> None:
+        """Pause/redirect control: interrupts the running turn; the analyst keeps
+        everything already found and waits for the next instruction."""
+        if self.state != "thinking":
+            return
+        self._stop_requested = True
+        self._append("system", "⏹ Stopping the current turn — everything found so far stays in memory…")
+        if self.loop is not None:
+            asyncio.run_coroutine_threadsafe(jan_chat.interrupt_active_turn(self.session), self.loop)
 
     def _on_panel_wheel(self, event) -> None:
         """Wheel over the reading panel scrolls the cards; elsewhere, hands off."""
@@ -347,6 +463,8 @@ class AnalystApp:
         self.root.clipboard_append(text)
         self.root.update_idletasks()
         self.panda_label.configure(text="copied to clipboard :3")
+        if self.state == "idle":
+            self._flash_pose("happy", 2000)
         self.root.after(1400, lambda: self.panda_label.configure(text=STATUS_PANDA.get(self.panda_state, self.panda_label.cget("text"))))
 
     def _make_card(self, title: str, row: int) -> tuple[tk.Frame, tk.Frame, tk.Label]:
@@ -419,45 +537,201 @@ class AnalystApp:
         self.panda_label.configure(text=STATUS_PANDA.get(state, ""))
         self._draw_panda()
 
+    def _flash_pose(self, pose: str, ms: int = 2600) -> None:
+        """Show a brief pose (celebrating, reading), then return to the state's pose."""
+        self._set_panda_pose(pose)
+
+        def _revert():
+            if self.panda_state == pose:
+                self._set_panda_pose(self.state if self.state in PANDA_POSES else "idle")
+
+        self.root.after(ms, _revert)
+
     def _draw_panda(self) -> None:
         canvas = self.panda_canvas
         canvas.delete("all")
-        pose = self.panda_state if self.panda_state in {"thinking", "idle", "connecting", "error"} else "idle"
-        sway = math.sin(self.panda_phase / 2.1) * 5 if pose == "thinking" else 0
-        cx, base = 90, 104
-        asleep = pose in {"connecting", "error"}
-        body_y = base - (6 if asleep else 16)
-
-        canvas.create_oval(cx - 34, body_y - 22, cx + 34, body_y + 20, fill=PANDA_RUST, outline="")
-        canvas.create_oval(cx - 20, base - 8, cx + 20, base + 2, fill=PANDA_DARK, outline="")
-        head_y = body_y - 26
-        canvas.create_oval(cx - 20, head_y - 16, cx + 20, head_y + 12, fill=PANDA_RUST, outline="")
-        ear_tilt = 0 if pose != "error" else 6
-        canvas.create_polygon(cx - 18, head_y - 10, cx - 10 - ear_tilt, head_y - 22 - ear_tilt, cx - 6, head_y - 11, fill=PANDA_RUST, outline="")
-        canvas.create_polygon(cx + 18, head_y - 10, cx + 10 + ear_tilt, head_y - 22 - ear_tilt, cx + 6, head_y - 11, fill=PANDA_RUST, outline="")
-        canvas.create_oval(cx - 14, head_y - 2, cx - 2, head_y + 8, fill=PANDA_CREAM, outline="")
-        canvas.create_oval(cx + 2, head_y - 2, cx + 14, head_y + 8, fill=PANDA_CREAM, outline="")
-        canvas.create_oval(cx - 9, head_y - 1, cx + 9, head_y + 6, fill=PANDA_MASK, outline="")
-        if asleep:
-            canvas.create_line(cx - 6, head_y + 1, cx - 2, head_y + 3, fill=PANDA_CREAM, width=2)
-            canvas.create_line(cx + 2, head_y + 3, cx + 6, head_y + 1, fill=PANDA_CREAM, width=2)
-        else:
-            canvas.create_oval(cx - 5, head_y + 0, cx - 2, head_y + 3, fill=PANDA_CREAM, outline="")
-            canvas.create_oval(cx + 2, head_y + 0, cx + 5, head_y + 3, fill=PANDA_CREAM, outline="")
-        canvas.create_oval(cx - 2, head_y + 4, cx + 2, head_y + 6, fill=PANDA_MASK, outline="")
-
-        tail_x = cx + 34
-        for index in range(4):
-            x0 = tail_x + index * 7
-            y0 = body_y + 4 + sway * index * 0.6
-            colour = PANDA_RUST if index % 2 == 0 else PANDA_CREAM
-            canvas.create_oval(x0, y0 - 6 - sway * 0.4, x0 + 9, y0 + 6 + sway * 0.4, fill=colour, outline="")
+        pose = self.panda_state if self.panda_state in PANDA_POSES else "idle"
+        image = self.panda_images.get(pose)
+        if image is not None:
+            canvas.create_image(90, 65, image=image)
+            return
+        getattr(self, PANDA_POSE_DRAWERS[pose])()
 
     def _animate_panda(self) -> None:
-        if self.state == "thinking":
-            self.panda_phase += 1
-            self._draw_panda()
+        self.panda_phase += 1
+        self._draw_panda()
         self.root.after(600, self._animate_panda)
+
+    # ---- panda drawing: shared parts ------------------------------------
+    # One shared silhouette so every pose reads as the same panda: big rounded
+    # head, compact rust torso, oversized dark paws, striped tail curled around
+    # the feet. Canvas 180x130, ground line y=120, head centre around y=60.
+
+    def _panda_body(self, canvas, cx: float, base: float, bob: float = 0.0) -> None:
+        """Compact rounded torso with dark haunches; the head sits on top of it."""
+        canvas.create_oval(cx - 26, base - 40 + bob, cx + 26, base + 2 + bob, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_oval(cx - 20, base - 12 + bob, cx + 20, base + 4 + bob, fill=PANDA_DARK, outline="")
+
+    def _panda_paws(self, canvas, cx: float, base: float, bob: float = 0.0, spread: float = 10) -> None:
+        """Oversized dark front paws; 'tucked' means a smaller spread."""
+        canvas.create_oval(cx - spread - 10, base - 9 + bob, cx - spread + 10, base + 4 + bob, fill=PANDA_DARK, outline="")
+        canvas.create_oval(cx + spread - 10, base - 9 + bob, cx + spread + 10, base + 4 + bob, fill=PANDA_DARK, outline="")
+
+    def _panda_tail(self, canvas, cx: float, base: float, sway: float = 0.0) -> None:
+        """The big striped tail curled around the feet: rings sweeping across the front."""
+        for index in range(7):
+            t = index / 6
+            r = 8 - t * 1.6
+            x0 = cx + 24 - index * 7.6
+            y0 = base + 1 - math.sin(t * math.pi) * 2.5 - sway * (1 - t)
+            colour = PANDA_DARK if index % 2 else PANDA_RUST
+            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=colour, outline="")
+
+    def _panda_face(self, canvas, hx: float, hy: float, eyes: str = "open", ears: str = "normal", mouth: str = "smile") -> None:
+        """Simple face: bright eyes with a glint, tiny nose, gentle expression.
+        eyes: open | up | down | closed | happy. ears: normal | perked | twitch | one_down.
+        mouth: smile | open | gentle."""
+        tips = {"normal": (-26, -26), "perked": (-30, -30), "twitch": (-21, -26), "one_down": (-19, -26)}
+        left_tip, right_tip = tips.get(ears, tips["normal"])
+        canvas.create_polygon(hx - 24, hy - 6, hx - 15, hy + left_tip, hx - 4, hy - 12, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_polygon(hx + 24, hy - 6, hx + 15, hy + right_tip, hx + 4, hy - 12, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_oval(hx - 19, hy + left_tip + 9, hx - 12, hy + left_tip + 16, fill=PANDA_CREAM, outline="")
+        canvas.create_oval(hx + 12, hy + right_tip + 9, hx + 19, hy + right_tip + 16, fill=PANDA_CREAM, outline="")
+        canvas.create_oval(hx - 27, hy - 22, hx + 27, hy + 22, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_oval(hx - 20, hy - 15, hx - 6, hy - 6, fill=PANDA_CREAM, outline="")   # brow patches
+        canvas.create_oval(hx + 6, hy - 15, hx + 20, hy - 6, fill=PANDA_CREAM, outline="")
+        canvas.create_oval(hx - 17, hy - 7, hx - 4, hy + 8, fill=PANDA_MASK, outline="")    # dark eye patches
+        canvas.create_oval(hx + 4, hy - 7, hx + 17, hy + 8, fill=PANDA_MASK, outline="")
+        if eyes == "closed":
+            canvas.create_arc(hx - 15, hy - 4, hx - 6, hy + 4, start=190, extent=160, style="arc", outline=PANDA_CREAM, width=2)
+            canvas.create_arc(hx + 6, hy - 4, hx + 15, hy + 4, start=190, extent=160, style="arc", outline=PANDA_CREAM, width=2)
+        elif eyes == "happy":
+            canvas.create_arc(hx - 15, hy - 2, hx - 6, hy + 6, start=15, extent=150, style="arc", outline=PANDA_CREAM, width=2)
+            canvas.create_arc(hx + 6, hy - 2, hx + 15, hy + 6, start=15, extent=150, style="arc", outline=PANDA_CREAM, width=2)
+        else:
+            dy = {"up": -2.5, "down": 2.5}.get(eyes, 0.0)
+            for side in (-1, 1):
+                ex = hx + side * 10.5
+                canvas.create_oval(ex - 4, hy - 5, ex + 4, hy + 3, fill=PANDA_CREAM, outline="")
+                canvas.create_oval(ex - 3, hy - 4 + dy, ex + 2, hy + 1 + dy, fill=PANDA_MASK, outline="")
+                canvas.create_oval(ex - 2.5, hy - 3.5 + dy, ex - 1, hy - 2 + dy, fill=PANDA_CREAM, outline="")  # glint
+        canvas.create_oval(hx - 2.5, hy + 4, hx + 2.5, hy + 7.5, fill=PANDA_MASK, outline="")  # tiny nose
+        if mouth == "open":
+            canvas.create_arc(hx - 5, hy + 8, hx + 5, hy + 16, start=180, extent=180, fill=PANDA_MASK, outline="")
+            canvas.create_oval(hx - 2, hy + 12, hx + 2, hy + 15, fill=PANDA_CREAM, outline="")
+        elif mouth == "gentle":
+            canvas.create_line(hx - 3, hy + 12, hx + 3, hy + 12, fill=PANDA_MASK, width=1)
+        else:
+            canvas.create_arc(hx - 4, hy + 8, hx + 4, hy + 14, start=20, extent=130, style="arc", outline=PANDA_MASK, width=1)
+        for side in (-1, 1):
+            canvas.create_line(hx + side * 12, hy + 9, hx + side * 22, hy + 7, fill=PANDA_CREAM, width=1)
+            canvas.create_line(hx + side * 12, hy + 12, hx + side * 21, hy + 13, fill=PANDA_CREAM, width=1)
+
+    def _sparkle(self, canvas, sx: float, sy: float, r: float) -> None:
+        canvas.create_line(sx - r, sy, sx + r, sy, fill=PANDA_CREAM, width=2)
+        canvas.create_line(sx, sy - r, sx, sy + r, fill=PANDA_CREAM, width=2)
+
+    # ---- panda drawing: one method per pose -----------------------------
+
+    def _panda_resting(self) -> None:
+        """connecting: curled into a cozy ball, tail over its nose, slow breathing."""
+        canvas, cx, base = self.panda_canvas, 84, 120
+        breathe = math.sin(self.panda_phase / 5.0) * 1.2
+        canvas.create_oval(cx - 42, 58 + breathe, cx + 42, base + 2, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_polygon(cx - 30, 66 + breathe, cx - 23, 44 + breathe, cx - 12, 58 + breathe, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_polygon(cx + 30, 66 + breathe, cx + 23, 44 + breathe, cx + 12, 58 + breathe, fill=PANDA_RUST, outline=PANDA_DARK)
+        canvas.create_oval(cx - 17, 72 + breathe, cx + 17, 100 + breathe, fill=PANDA_CREAM, outline="")
+        canvas.create_arc(cx - 13, 76, cx - 5, 86, start=190, extent=160, style="arc", outline=PANDA_MASK, width=2)
+        canvas.create_arc(cx + 5, 76, cx + 13, 86, start=190, extent=160, style="arc", outline=PANDA_MASK, width=2)
+        for index in range(4):  # tail curled up over the nose
+            r = 7 - index * 0.5
+            x0 = cx + 22 - index * 12
+            y0 = 104 - index * 2
+            colour = PANDA_DARK if index % 2 else PANDA_RUST
+            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=colour, outline="")
+
+    def _panda_listening(self) -> None:
+        """idle: leaning forward a little, ears perked, paws tucked, tail around
+        the feet; a blink every few seconds and the odd ear twitch."""
+        canvas, base = self.panda_canvas, 120
+        bob = math.sin(self.panda_phase / 4.0) * 1.0
+        blink = self.panda_phase % 9 in {0, 1}
+        twitch = self.panda_phase % 17 == 0
+        self._panda_body(canvas, 76, base, bob)
+        self._panda_paws(canvas, 76, base, bob, spread=8)
+        self._panda_tail(canvas, 76, base)
+        self._panda_face(canvas, 83, 60 + bob, eyes="closed" if blink else "open", ears="twitch" if twitch else "perked")
+
+    def _panda_thinking(self) -> None:
+        """thinking: one paw under the chin, gaze angled upward, thought dots
+        rising with an occasional sparkle; otherwise still."""
+        canvas, base = self.panda_canvas, 120
+        self._panda_body(canvas, 78, base)
+        self._panda_paws(canvas, 78, base, spread=8)
+        self._panda_tail(canvas, 78, base)
+        hx, hy = 78, 58
+        canvas.create_oval(hx + 4, hy + 16, hx + 18, hy + 32, fill=PANDA_DARK, outline="")  # paw under the chin
+        self._panda_face(canvas, hx, hy, eyes="up", mouth="gentle")
+        for index in range(3):
+            lift = ((self.panda_phase + index * 2) % 6) * 1.1
+            r = 3 - index * 0.6
+            x0 = hx + 20 + index * 9
+            y0 = hy - 30 - lift
+            canvas.create_oval(x0 - r, y0 - r, x0 + r, y0 + r, fill=PANDA_CREAM, outline=PANDA_DARK)
+        if self.panda_phase % 6 == 0:
+            self._sparkle(canvas, hx + 30, hy - 34, 4)
+
+    def _panda_working(self) -> None:
+        """working: holding a little clipboard, eyes on it, a slow tick of the
+        pen as each check runs. Deliberately calm - busy, not frantic."""
+        canvas, base = self.panda_canvas, 120
+        self._panda_body(canvas, 78, base)
+        self._panda_tail(canvas, 78, base)
+        hx, hy = 78, 58
+        self._panda_face(canvas, hx, hy, eyes="down", mouth="gentle")
+        canvas.create_rectangle(hx - 14, hy + 20, hx + 14, hy + 48, fill=PANDA_CREAM, outline=PANDA_DARK)
+        done_lines = 1 + (self.panda_phase % 3)
+        for line_index in range(done_lines):
+            y0 = hy + 27 + line_index * 7
+            canvas.create_line(hx - 9, y0, hx + 9, y0, fill=PANDA_MASK, width=1)
+        self._panda_paws(canvas, hx, hy + 40, spread=11)
+
+    def _panda_oops(self) -> None:
+        """error: head tilted, one ear lowered, one paw lifted in a friendly
+        'hang on' gesture - apologetic-cute, not worried."""
+        canvas, base = self.panda_canvas, 120
+        self._panda_body(canvas, 78, base)
+        self._panda_paws(canvas, 78, base, spread=8)
+        self._panda_tail(canvas, 78, base)
+        hx, hy = 84, 58
+        canvas.create_oval(hx + 22, hy + 10, hx + 36, hy + 24, fill=PANDA_DARK, outline="")  # raised paw
+        self._panda_face(canvas, hx, hy, eyes="open", ears="one_down", mouth="smile")
+        canvas.create_text(hx + 40, hy - 24, text="?", fill=PANDA_CREAM, font=("Segoe UI", 12, "bold"))
+
+    def _panda_success(self) -> None:
+        """happy: upright, one paw raised high, open smile, a small bounce and
+        one sparkle. Brief by design - it flashes, then the panda settles."""
+        canvas, base = self.panda_canvas, 120
+        hop = abs(math.sin(self.panda_phase / 1.6)) * 3
+        self._panda_body(canvas, 78, base - hop)
+        self._panda_tail(canvas, 78, base, sway=1.5)
+        hx, hy = 78, 58 - hop
+        canvas.create_oval(hx + 24, hy - 18, hx + 38, hy - 4, fill=PANDA_DARK, outline="")  # paw raised high
+        self._panda_face(canvas, hx, hy, eyes="happy", mouth="open")
+        if self.panda_phase % 2 == 0:
+            self._sparkle(canvas, hx - 30, hy - 26, 4)
+
+    def _panda_reading(self) -> None:
+        """reading: holding your file in both paws, eyes down the page."""
+        canvas, base = self.panda_canvas, 120
+        self._panda_body(canvas, 78, base)
+        self._panda_tail(canvas, 78, base)
+        hx, hy = 78, 58
+        self._panda_face(canvas, hx, hy, eyes="down", mouth="gentle")
+        canvas.create_rectangle(hx - 13, hy + 22, hx + 13, hy + 48, fill=PANDA_CREAM, outline=PANDA_DARK)
+        for line_y in (hy + 30, hy + 36, hy + 42):
+            canvas.create_line(hx - 8, line_y, hx + 8, line_y, fill=PANDA_MASK, width=1)
+        self._panda_paws(canvas, hx, hy + 46, spread=12)
 
     # ---- theming --------------------------------------------------------
 
@@ -670,6 +944,18 @@ class AnalystApp:
                 self.state = item[1]
                 self._paint_dot()
                 self._set_panda_pose(item[1])
+                self.stop_button.configure(state="normal" if item[1] == "thinking" else "disabled")
+                if item[1] != "thinking":
+                    self.progress_label.configure(text="")
+            elif kind == "panda":
+                self._flash_pose(item[1])
+            elif kind == "panda_set":
+                self._set_panda_pose(item[1])
+            elif kind == "panda_restore":
+                if self.panda_state == "working":
+                    self._set_panda_pose(self.state if self.state in PANDA_POSES else "idle")
+            elif kind == "progress":
+                self.progress_label.configure(text=item[1])
             elif kind == "ready":
                 self.model_label.configure(text=item[1])
             elif kind == "pick_model":
@@ -740,6 +1026,7 @@ class AnalystApp:
             self._append("error", "Not connected. Check that the local server is running, then restart this window.")
             return
         self.entry.delete("1.0", "end")
+        self._stop_requested = False
         _turn_stats.update(calls=0, errors=0, last=None)
         self.turn_started = time.monotonic()
         self.next_update = self.turn_started + self.update_every
@@ -876,6 +1163,8 @@ class AnalystApp:
             _turn_stats["calls"] += 1
             _turn_stats["last"] = f"called {event.entry.name}"
             self.q.put(("chat", "tool", f"→ {event.entry.name}"))
+            self.q.put(("panda_set", "working"))
+            self.q.put(("progress", f"step {_turn_stats['calls']} · running {event.entry.name}…"))
         elif isinstance(event, jan_chat.agents.EntryCompleted) and isinstance(event.entry, jan_chat.agents.ToolResultEntry):
             _turn_stats["last"] = f"{'error from' if event.entry.is_error else 'got'} {event.entry.name}"
             if event.entry.is_error:
@@ -885,6 +1174,10 @@ class AnalystApp:
                 shown = json.dumps(result.structured_content, ensure_ascii=False)
             else:
                 shown = " ".join(getattr(block, "text", "") for block in result.content)
+            self.q.put(("panda_restore",))
+            if event.entry.name in {"load_conversation_text", "load_conversation_path", "load_conversation_file"} and not result.is_error:
+                self.q.put(("panda", "reading"))
+            self.q.put(("progress", f"step {_turn_stats['calls']} · {event.entry.name} {'failed' if result.is_error else 'done'}"))
             shown = " ".join(str(shown).split())[:200]
             self.q.put(("chat", "error" if result.is_error else "tool", f"↘ {shown}"))
 
@@ -951,6 +1244,13 @@ class AnalystApp:
         state = await self._attempt(message)
         if state is None:
             return
+        if getattr(self, "_stop_requested", False):
+            # The user pressed Stop: honour it — no auto-continue, the analyst
+            # stands by with everything found so far still in memory.
+            self._stop_requested = False
+            self.q.put(("state", "idle"))
+            self.q.put(("chat", "system", "⏹ Stopped. The analyst is standing by — send a new message to redirect it (or 'continue' to pick up where it left off)."))
+            return
         nudge = jan_chat.recovery_message_for(state)
         if nudge and jan_chat.auto_recover_enabled():
             self.q.put(("chat", "system", "↻ Auto-recovery: the turn didn't complete cleanly — asking the analyst to assess what happened and continue."))
@@ -995,6 +1295,7 @@ class AnalystApp:
                     if missing:
                         self.q.put(("chat", "system", jan_chat.quote_check_warning(missing)))
                     self.q.put(("chat", "assistant", text))
+                    self.q.put(("panda", "happy"))
                 else:
                     self.q.put(("chat", "error", "[The model ended its turn without writing a message. Ask again, e.g. 'give me the analysis now.']"))
             case jan_chat.agents.Blocked():

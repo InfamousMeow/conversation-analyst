@@ -37,6 +37,12 @@ class _RootStub(_StubObj):
     def winfo_screenheight(self):
         return 1080
 
+    def winfo_width(self):
+        return 1200
+
+    def winfo_height(self):
+        return 800
+
 
 class _StubMeta(type):
     def __call__(cls, *a, **k):
@@ -77,19 +83,119 @@ def run() -> None:
         "panda_canvas", "panda_label", "cards_holder", "card_frames",
         "card_notice", "card_interp", "card_alt", "panda_state", "state",
         "font_body", "font_bold", "font_small", "font_title", "font_quote",
-        "dot", "status_label", "model_label", "hint",
+        "dot", "status_label", "model_label", "hint", "panda_images",
+        "stop_button", "progress_label", "_panda_compact", "_stop_requested",
     ]
     missing = [a for a in required if not hasattr(app, a)]
     assert not missing, f"missing after init: {missing}"
     assert app.panda_state == "connecting", app.panda_state
     assert len(app.card_frames) == 3, app.card_frames
+    assert app.stop_button is not None and app.progress_label is not None
 
     app._apply_theme()
     for pose in ("thinking", "idle", "error", "connecting"):
         app._set_panda_pose(pose)
         app._draw_panda()
+
+    # Panda: every drawn pose renders without crashing, an overridden PNG
+    # replaces the drawing, and a flashed pose reverts to the state's pose.
+    assert set(jan_gui.PANDA_POSE_DRAWERS) == set(jan_gui.PANDA_POSES), jan_gui.PANDA_POSE_DRAWERS
+    for drawer in jan_gui.PANDA_POSE_DRAWERS.values():
+        app.panda_state = "idle"
+        getattr(app, drawer)()
+    app.panda_images["idle"] = object()
+    app.panda_state = "idle"
+    app._draw_panda()
+    del app.panda_images["idle"]
+    app.state = "thinking"
+    app.panda_state = "happy"
+    app._flash_pose("happy", 10)
+    assert app.panda_state == "happy"
+    app._set_panda_pose("happy")
+    assert app.panda_label is not None
+    # unknown states fall back to the sitting pose
+    app.panda_state = "mystery"
+    app._draw_panda()
+    app.panda_state = "idle"
     app._set_theme("paper")
     app._set_theme("plum")
+
+    # Panda status design rule: the label always names the situation, so status
+    # is never carried by the drawing alone. Every pose has a label.
+    assert set(jan_gui.STATUS_PANDA) == set(jan_gui.PANDA_POSES), jan_gui.STATUS_PANDA
+
+    # Stop control: pressing Stop while idle is a no-op; while thinking it sets
+    # the flag and posts the system note (loop is None here, so nothing async runs).
+    app.state = "idle"
+    app._stop_requested = False
+    app._stop_turn()
+    assert app._stop_requested is False
+    app.state = "thinking"
+    app._stop_turn()
+    assert app._stop_requested is True
+
+    # Queue plumbing: progress line, direct pose set, and the working-restore
+    # rule (a tool result while Working returns the panda to the state's pose).
+    class _FakeWidget:
+        def __init__(self):
+            self.text = ""
+            self.state = ""
+
+        def configure(self, **kw):
+            if "text" in kw:
+                self.text = kw["text"]
+            if "state" in kw:
+                self.state = kw["state"]
+
+    progress = _FakeWidget()
+    stopper = _FakeWidget()
+    app.progress_label = progress
+    app.stop_button = stopper
+    app.q.put(("state", "thinking"))
+    app.q.put(("progress", "step 3 · running find_quotes…"))
+    app.q.put(("panda_set", "working"))
+    app._drain()
+    assert progress.text == "step 3 · running find_quotes…", progress.text
+    assert stopper.state == "normal", stopper.state
+    assert app.panda_state == "working", app.panda_state
+    app.q.put(("panda_restore",))
+    app._drain()
+    assert app.panda_state == "thinking", app.panda_state
+    app.q.put(("state", "idle"))
+    app._drain()
+    assert stopper.state == "disabled", stopper.state
+    assert progress.text == "", progress.text
+    app.q.put(("panda", "happy"))
+    app._drain()
+    assert app.panda_state == "happy", app.panda_state
+
+    # A flashed pose reverts to the state's pose via root.after — capture and
+    # fire the scheduled callback to prove the revert actually lands.
+    app.state = "thinking"
+    scheduled = []
+    app.root.after = lambda ms, fn=None: (scheduled.append((ms, fn)), _StubObj())[1]
+    app._flash_pose("happy", 1200)
+    assert app.panda_state == "happy"
+    fired = [fn for _, fn in scheduled if fn]
+    assert fired, "flash revert was never scheduled"
+    for fn in fired:
+        fn()
+    assert app.panda_state == "thinking", app.panda_state
+
+    # Small screens collapse the panda canvas into the text-only status label.
+    class _FakeEvent:
+        def __init__(self, widget):
+            self.widget = widget
+
+    app.root.winfo_width = lambda: 800
+    app._on_resize(_FakeEvent(app.root))
+    assert app._panda_compact is True
+    app.root.winfo_width = lambda: 1100
+    app._on_resize(_FakeEvent(app.root))
+    assert app._panda_compact is False
+    # Resize events from other widgets never touch the collapse flag.
+    app._on_resize(_FakeEvent(object()))
+    assert app._panda_compact is False
 
     sample = (
         "Observation: test line.\n"

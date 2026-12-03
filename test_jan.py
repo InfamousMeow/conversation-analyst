@@ -1,4 +1,4 @@
-"""Tests for the Jan privacy edition. Run: uv run python test_jan.py"""
+"""Tests for PANDA, the local privacy edition. Run: uv run python test_jan.py"""
 
 import asyncio
 import json
@@ -112,10 +112,23 @@ async def run() -> None:
     assert jan_chat.run_quote_check('As established: "Idk if its readable i forgot to send it until now ajd im driving".') == []
 
     # Code blocks are not quote sources of the reply under test (tool narration
-    # in fences must not count), and JAN_QUOTE_CHECK=0 disables the sweep.
+    # in fences must not count), and PANDA_QUOTE_CHECK=0 disables the sweep.
+    os.environ["PANDA_QUOTE_CHECK"] = "0"
+    assert jan_chat.run_quote_check(fabricated) == []
+    os.environ.pop("PANDA_QUOTE_CHECK", None)
+    # The old JAN_* spellings keep working alongside the PANDA_* names.
     os.environ["JAN_QUOTE_CHECK"] = "0"
     assert jan_chat.run_quote_check(fabricated) == []
     os.environ.pop("JAN_QUOTE_CHECK", None)
+
+    # Settings helper: PANDA_<NAME> wins over the legacy JAN_<NAME> spelling.
+    os.environ["PANDA_THEME"] = "rose"
+    os.environ["JAN_THEME"] = "mono"
+    assert jan_chat.env("THEME") == "rose"
+    os.environ.pop("PANDA_THEME")
+    assert jan_chat.env("THEME") == "mono"
+    os.environ.pop("JAN_THEME")
+    assert jan_chat.env("THEME", "midnight") == "midnight"
 
     # /new semantics: reset clears every traced source.
     jan_chat.reset_quote_corpus()
@@ -125,7 +138,7 @@ async def run() -> None:
     warning = jan_chat.quote_check_warning(["I am not telling you what it says"])
     assert "memory splicing" in warning and "find_quotes" in warning, warning
 
-    print("All Jan-edition tests passed.")
+    print("All PANDA tests passed.")
 
 
 if __name__ == "__main__":

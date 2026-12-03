@@ -1,4 +1,5 @@
 @echo off
+title PANDA
 cd /d "%~dp0"
 
 rem ============================================================
@@ -18,21 +19,21 @@ rem       That file survives re-downloads; editing this bat does not.
 rem       No model file = "openrouter/free" auto-picks a free one.
 rem ============================================================
 
-set JAN_BASE_URL=https://openrouter.ai/api/v1
-set JAN_API_KEY=
-set JAN_MODEL=openrouter/free
-set JAN_CONTEXT_WINDOW=32768
-set JAN_TURN_SECONDS=300
+set PANDA_BASE_URL=https://openrouter.ai/api/v1
+set PANDA_API_KEY=
+set PANDA_MODEL=openrouter/free
+set PANDA_CONTEXT_WINDOW=32768
+set PANDA_TURN_SECONDS=300
 
 if not exist openrouter_key.txt goto nokey
-set /p JAN_API_KEY=<openrouter_key.txt
+set /p PANDA_API_KEY=<openrouter_key.txt
 
-if "%JAN_API_KEY%"=="" goto nokey
+if "%PANDA_API_KEY%"=="" goto nokey
 
-if exist openrouter_model.txt set /p JAN_MODEL=<openrouter_model.txt
-if "%JAN_MODEL%"=="" set JAN_MODEL=openrouter/free
+if exist openrouter_model.txt set /p PANDA_MODEL=<openrouter_model.txt
+if "%PANDA_MODEL%"=="" set PANDA_MODEL=openrouter/free
 
-echo Using OpenRouter model: %JAN_MODEL%
+echo Using OpenRouter model: %PANDA_MODEL%
 uv run python jan_gui.py
 pause
 exit /b

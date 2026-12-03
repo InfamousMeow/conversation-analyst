@@ -9,6 +9,9 @@ scanned/image-only PDFs can't be parsed
 directly in chat) and analyzes them through psychology, sociology, and philosophy
 lenses — with every number computed by fixed deterministic tools from your data.
 
+The local edition is called **PANDA** — **P**rompt **ANd** **A**nswer (p-and-a) —
+with the red panda in the corner of the window as its mascot.
+
 ## Capabilities
 
 - Fetches files from Google Drive via the `google_drive_mcp` connector
@@ -29,7 +32,7 @@ lenses — with every number computed by fixed deterministic tools from your dat
   one turn, every work reply ends with a `TASK CHECK: DONE/PARTIAL/BLOCKED`
   line, interpretations are preceded by a short visible `REASONING:` block,
   and failed turns trigger one automatic self-correction pass (disable with
-  `JAN_AUTO_RECOVER=0`).
+  `PANDA_AUTO_RECOVER=0`).
 
 ## Local use
 
@@ -48,7 +51,9 @@ then either:
   box, send button, live status dot, save/load chat), or
 - run `start-agent.bat` — the colourful terminal edition.
 
-Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 16384.
+Both use the same brain and tools; `PANDA_CONTEXT_WINDOW` is preset to 16384.
+Settings use `PANDA_*` environment names — the older `JAN_*` spellings are
+still honoured, so existing scripts keep working.
 
 ## Local use with Ollama instead of Jan
 
@@ -56,19 +61,19 @@ Both use the same brain and tools; `JAN_CONTEXT_WINDOW` is preset to 16384.
 (terminal) or `start-gui-ollama.bat` (window). The script starts the server
 with tuned settings (16k context, keep-alive, KV-cache quantisation) — if
 Ollama was already running, quit it from the system tray first so the
-settings take effect. Change `JAN_MODEL` in the script to match any model
+settings take effect. Change `PANDA_MODEL` in the script to match any model
 you have pulled (`ollama list`). The scripts also build a tuned copy
 (`qwen3-fast`, from `Modelfile.fast`: `qwen3:8b` with 16384 context, 12
 threads and a 900-token reply cap) and
 the agent appends Qwen3's `/no_think` soft switch automatically for Qwen3
-models, so replies skip the hidden thinking pass; set `JAN_PROMPT_SUFFIX`
+models, so replies skip the hidden thinking pass; set `PANDA_PROMPT_SUFFIX`
 to override or empty it to allow thinking.
 
 **Uncensored variant:** set `USE_UNCENSORED=1` at the top of
 `start-gui-ollama.bat` to switch to `huihui_ai/qwen3-abliterated:8b` (refusal
 training removed; ~5 GB download the first time). The script builds it as
 `qwen3-uncensored-fast` from `Modelfile.uncensored` with the same tuning as
-the standard model — never point `JAN_MODEL` at a raw abliterated tag: an
+the standard model — never point `PANDA_MODEL` at a raw abliterated tag: an
 untuned copy loses the thread pin and the reply cap, and the model rambles
 for minutes. Abliterated models are less disciplined: expect more rambling
 and occasional invented details, and switch `USE_UNCENSORED` back to `0` if
@@ -97,13 +102,13 @@ can quote these numbers directly — no tool-call round trip needed. Small
 conversations (up to 2500 words by default) are additionally pre-read: the
 load result includes the entire transcript verbatim, so the analyst can quote
 and analyse immediately instead of spending slow turns paging through
-`list_messages`. Set `JAN_FULL_TEXT_WORDS` to raise, lower or disable that
+`list_messages`. Set `PANDA_FULL_TEXT_WORDS` to raise, lower or disable that
 threshold (0 disables the pre-read).
 
 On startup the GUI runs one **warm-up turn** in a throwaway session while the
 red panda is still connecting: this pays the large system-prompt prefill once,
 at launch, so your first real question skips it (the server's prompt cache
-keeps the prefix). Disable with `JAN_WARMUP=0`.
+keeps the prefix). Disable with `PANDA_WARMUP=0`.
 
 To keep the prompt (and therefore prefill time) small on a CPU-only machine,
 the local edition exposes a **lean tool set of 7**: `load_conversation_path`,
@@ -167,7 +172,7 @@ model still works on the real text and quotes stay verbatim underneath), and
 it does not un-send anything already sent to a cloud provider — load
 text you would not upload in the local Ollama edition. The local diagnostic
 file `last_stream_debug.log` intentionally records raw streaming text for
-debugging; delete it if you share the folder. Set `JAN_REDACT=1` to enable
+debugging; delete it if you share the folder. Set `PANDA_REDACT=1` to enable
 redaction with no term list (auto-masking only).
 
 ### Rate limits (cloud editions)
@@ -176,7 +181,7 @@ Free provider endpoints answer with HTTP 429 when you send too many requests
 per minute or exhaust the daily free budget. The window now handles this
 itself: on a 429 it waits (default 65s) and re-sends the turn automatically,
 up to 3 attempts, announcing each wait in the chat. Tune with
-`JAN_RATE_LIMIT_WAIT` (seconds) and `JAN_RATE_LIMIT_RETRIES`. Already-loaded
+`PANDA_RATE_LIMIT_WAIT` (seconds) and `PANDA_RATE_LIMIT_RETRIES`. Already-loaded
 files are never lost to a rate limit — they stay in memory for the session.
 If you hit the *daily* budget rather than the per-minute one, no retry helps:
 wait for the reset, or add one-time credit on the provider.
@@ -193,7 +198,7 @@ wait for the reset, or add one-time credit on the provider.
   fields, so any claim can be traced back to the exact record.
 - **Audit trail** — every tool call and result is appended to
   `audit_log.jsonl` in the project folder (local only, gitignored): what ran,
-  with what arguments, and whether it errored. Opt out with `JAN_AUDIT=0`.
+  with what arguments, and whether it errored. Opt out with `PANDA_AUDIT=0`.
 - **Quote provenance (anti-hallucination)** — in long sessions a model's
   default failure is "memory splicing": reconstructing a plausible-looking
   quote from scrollback instead of re-pulling it, then presenting it as
@@ -204,7 +209,7 @@ wait for the reset, or add one-time credit on the provider.
   can re-pull them (or compare against the raw export file) before trusting
   them. Also enforced by instruction: a 0-match sweep proves a string is
   absent only — it never licenses replacement quotes. Opt out with
-  `JAN_QUOTE_CHECK=0`; quote-check events are recorded in the audit trail.
+  `PANDA_QUOTE_CHECK=0`; quote-check events are recorded in the audit trail.
 - **Uncertainty discipline** — the analyst's instructions require conclusions
   labelled confirmed / supported / uncertain / not established, a
   finding-first summary, and Limitations + Next steps on investigations.

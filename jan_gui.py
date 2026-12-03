@@ -1,4 +1,5 @@
-"""Windowed edition of the conversation analyst, powered by a local model server.
+"""PANDA (Prompt ANd Answer) - windowed edition of the conversation analyst,
+powered by a local model server.
 
 Same brain as jan_chat.py (same tools, same persona), but in a calm editorial
 window: the conversation in the centre, a reading panel on the right with
@@ -19,8 +20,9 @@ a 'panda/' folder — see PANDA_POSE_DRAWERS to edit the drawn poses.
 The model still runs on your PC — nothing leaves your machine.
 
 Run:  start-gui.bat   (or:  uv run python jan_gui.py)
-Optional environment variables: same as jan_chat.py (JAN_MODEL, JAN_BASE_URL,
-JAN_API_KEY, JAN_CONTEXT_WINDOW), plus GUI_UPDATE_SECONDS (default 60) for the
+Optional environment variables: same as jan_chat.py (PANDA_MODEL, PANDA_BASE_URL,
+PANDA_API_KEY, PANDA_CONTEXT_WINDOW - older JAN_* spellings still work), plus
+GUI_UPDATE_SECONDS (default 60) for the
 "still working" line interval and GUI_FONT_SIZE (default 11).
 """
 
@@ -250,7 +252,7 @@ class AnalystApp:
         except OSError:
             pass
 
-        root.title(f"Conversation analyst — {jan_chat._server_name()}")
+        root.title(f"PANDA — conversation analyst ({jan_chat._server_name()})")
         # fit the window to the actual screen (Windows display scaling can make a
         # fixed 1180x720 wider than a laptop panel, cutting off the reading side)
         screen_w = max(640, root.winfo_screenwidth())
@@ -809,7 +811,7 @@ class AnalystApp:
         """Display-only masking: real names -> A, B, C... in the window, never in the analysis.
 
         Active when redact_terms.txt exists next to the script (one term per line,
-        lines starting with # are comments) or JAN_REDACT=1. Emails and links are
+        lines starting with # are comments) or PANDA_REDACT=1. Emails and links are
         always masked while redaction is on. The model itself still works on the
         real text — only what is painted on screen is masked.
         """
@@ -821,7 +823,7 @@ class AnalystApp:
                     terms = [line.strip() for line in handle if line.strip() and not line.strip().startswith("#")]
             except OSError:
                 pass
-            if not terms and os.environ.get("JAN_REDACT", "").strip() != "1":
+            if not terms and jan_chat.env("REDACT", "").strip() != "1":
                 return []
         terms = [term for term in terms if term]
         terms.sort(key=len, reverse=True)  # longer names first so substrings can't half-replace
@@ -848,7 +850,7 @@ class AnalystApp:
             self.chat.insert("end", f"You · {self._stamp()}\n", "sender_user")
             self.chat.insert("end", text + "\n\n", kind)
         elif kind == "assistant":
-            self.chat.insert("end", f"Analyst · {self._stamp()}\n", "sender_analyst")
+            self.chat.insert("end", f"PANDA · {self._stamp()}\n", "sender_analyst")
             self.chat.insert("end", text + "\n\n", kind)
             self._update_cards(text)
         else:
@@ -876,7 +878,7 @@ class AnalystApp:
             self._live_buffer = ""
             self.chat.configure(state="normal")
             self._live_start = self.chat.index("end-1c")
-            self.chat.insert("end", f"Analyst · {self._stamp()}\n", "sender_analyst")
+            self.chat.insert("end", f"PANDA · {self._stamp()}\n", "sender_analyst")
             self.chat.configure(state="disabled")
         # The stream may deliver true increments ("I", "'m", " ready") or
         # cumulative snapshots ("I", "I'm", "I'm ready") — accept whichever.
@@ -1129,8 +1131,8 @@ class AnalystApp:
         # Warm-up: pay the big system-prompt prefill now, behind the connecting
         # panda, instead of during the first real question. The server's prompt
         # cache keeps the prefix, so turn 1 skips it (verified: second turns
-        # show cached n_tokens = full prompt). Disable with JAN_WARMUP=0.
-        if os.environ.get("JAN_WARMUP", "1") != "0":
+        # show cached n_tokens = full prompt). Disable with PANDA_WARMUP=0.
+        if jan_chat.env("WARMUP", "1") != "0":
             self.q.put(("chat", "system", "Warming up the model (first-time cost only)…"))
             try:
                 warm = await self.agent.start_session()
@@ -1141,7 +1143,7 @@ class AnalystApp:
         self.q.put(("ready", self.agent.model))
         self.q.put(("state", "idle"))
         greeting = (
-            "Analyst online :3 Type 'load C:\\path\\to\\file.txt and analyse it', "
+            "PANDA online :3 Type 'load C:\\path\\to\\file.txt and analyse it', "
             "ask me anything about it, or just say hi."
         )
         self.q.put(("chat", "system", greeting))
@@ -1201,9 +1203,9 @@ class AnalystApp:
     )
 
     async def _attempt(self, message: str):
-        timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
-        max_retries = max(1, int(os.environ.get("JAN_RATE_LIMIT_RETRIES", "3")))
-        wait_s = max(5.0, float(os.environ.get("JAN_RATE_LIMIT_WAIT", "65")))
+        timeout = float(jan_chat.env("TURN_SECONDS", "600"))
+        max_retries = max(1, int(jan_chat.env("RATE_LIMIT_RETRIES", "3")))
+        wait_s = max(5.0, float(jan_chat.env("RATE_LIMIT_WAIT", "65")))
         for attempt in range(max_retries):
             try:
                 run_task = asyncio.ensure_future(self.session.run(message, on_event=self._on_event))
@@ -1271,8 +1273,8 @@ class AnalystApp:
                 return
         # A 429 can also arrive as a Failed state rather than an exception:
         # wait and re-send instead of handing the failure to the user.
-        retries_left = max(0, int(os.environ.get("JAN_RATE_LIMIT_RETRIES", "3")) - 1)
-        wait_s = max(5.0, float(os.environ.get("JAN_RATE_LIMIT_WAIT", "65")))
+        retries_left = max(0, int(jan_chat.env("RATE_LIMIT_RETRIES", "3")) - 1)
+        wait_s = max(5.0, float(jan_chat.env("RATE_LIMIT_WAIT", "65")))
         while isinstance(state, jan_chat.agents.Failed) and retries_left > 0 and self._is_rate_limit(
             f"{getattr(state.error, 'code', '')} {getattr(state.error, 'message', '')}"
         ) and not self._is_daily_limit(

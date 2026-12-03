@@ -1,18 +1,19 @@
-"""Privacy edition of the conversation analyst, powered by a local Jan server.
+"""PANDA (Prompt ANd Answer) - the privacy edition of the conversation analyst,
+powered by a local model server.
 
-The model runs on your PC via Jan's local API server (Jan -> Settings -> Local
-API server -> Start; default http://localhost:1337/v1). Conversation files are
-read from your disk. Nothing leaves your machine.
+The model runs on your PC via a local API server (Jan -> Settings -> Local API
+server -> Start; default http://localhost:1337/v1 - or Ollama on port 11434).
+Conversation files are read from your disk. Nothing leaves your machine.
 
 Run:  uv run python jan_chat.py
-Optional environment variables:
-  JAN_MODEL          model id as shown in Jan (default: first loaded model)
-  JAN_BASE_URL       Jan's API root (default: http://localhost:1337/v1)
-  JAN_API_KEY        any non-empty string (Jan ignores it; default "jan")
-  JAN_CONTEXT_WINDOW context window of the loaded model in tokens (default 32768)
-  JAN_THEME          interface colour theme: midnight, amber, rose, forest, mono
-  JAN_HEARTBEAT_SECONDS seconds between 'still thinking' beats, 0 disables (default 20)
-  JAN_TURN_SECONDS    cancel a turn that has run this long with no result, 0 disables (default 600)
+Optional environment variables (PANDA_*; the older JAN_* spellings still work):
+  PANDA_MODEL          model id as shown in the server (default: first loaded model)
+  PANDA_BASE_URL       server API root (default: http://localhost:1337/v1)
+  PANDA_API_KEY        any non-empty string (local servers ignore it; default "jan")
+  PANDA_CONTEXT_WINDOW context window of the loaded model in tokens (default 32768)
+  PANDA_THEME          interface colour theme: midnight, amber, rose, forest, mono
+  PANDA_HEARTBEAT_SECONDS seconds between 'still thinking' beats, 0 disables (default 20)
+  PANDA_TURN_SECONDS    cancel a turn that has run this long with no result, 0 disables (default 600)
 """
 
 import asyncio
@@ -36,6 +37,15 @@ import main
 
 os.system("")
 
+
+def env(name: str, default: str | None = None) -> str | None:
+    """Read a program setting: PANDA_<NAME> first, the older JAN_<NAME> spelling still honoured."""
+    value = os.environ.get(f"PANDA_{name}")
+    if value is None:
+        value = os.environ.get(f"JAN_{name}", default)
+    return value
+
+
 RESET = "\033[0m"
 THEMES = {
     "midnight": {"accent": "\033[96m", "dim": "\033[90m", "error": "\033[91m", "ok": "\033[92m"},
@@ -48,7 +58,7 @@ _THEME_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "theme.tx
 
 
 def _load_theme() -> dict:
-    name = os.environ.get("JAN_THEME", "").strip().lower()
+    name = env("THEME", "").strip().lower()
     if not name and os.path.isfile(_THEME_FILE):
         with open(_THEME_FILE, encoding="utf-8") as handle:
             name = handle.read().strip().lower()
@@ -68,12 +78,12 @@ def _paint(text: str, color: str) -> str:
 
 
 def _server_name() -> str:
-    base = os.environ.get("JAN_BASE_URL", "http://localhost:1337/v1")
+    base = env("BASE_URL", "http://localhost:1337/v1")
     return "Ollama local" if "11434" in base else "Jan local"
 
 
 def _banner(model: str) -> str:
-    lines = [f"Conversation analyst \u00b7 {_server_name()}", f"model: {model}"]
+    lines = [f"PANDA - conversation analyst \u00b7 {_server_name()}", f"model: {model}"]
     width = max(len(line) for line in lines) + 4
     top = "\u250c" + "\u2500" * width + "\u2510"
     body = "\n".join(f"\u2502  {line.ljust(width - 2)}\u2502" for line in lines)
@@ -249,12 +259,12 @@ LOCAL_TOOLS = (
 
 
 async def build_agent() -> agents.Agent:
-    base_url = os.environ.get("JAN_BASE_URL", "http://localhost:1337/v1")
-    api_key = os.environ.get("JAN_API_KEY", "jan")
-    model = os.environ.get("JAN_MODEL") or _choose_model(_list_models(base_url, api_key))
-    context_window = int(os.environ.get("JAN_CONTEXT_WINDOW", "32768"))
+    base_url = env("BASE_URL", "http://localhost:1337/v1")
+    api_key = env("API_KEY", "jan")
+    model = env("MODEL") or _choose_model(_list_models(base_url, api_key))
+    context_window = int(env("CONTEXT_WINDOW", "32768"))
     config = JanCompletionConfig(model=model, base_url=base_url, context_window=context_window)
-    suffix = os.environ.get("JAN_PROMPT_SUFFIX")
+    suffix = env("PROMPT_SUFFIX")
     if suffix is None and "qwen3" in model.lower():
         suffix = "\n/no_think"
     return agents.Agent(
@@ -279,7 +289,7 @@ def _audit(entry_type: str, **fields) -> None:
     Records which tools ran, with what arguments and whether they errored, so any
     finding can later be traced back to the queries that produced it.
     Opt out with JAN_AUDIT=0. The file never leaves this machine."""
-    if os.environ.get("JAN_AUDIT", "1") == "0":
+    if env("AUDIT", "1") == "0":
         return
     try:
         record = {"ts": datetime.now().isoformat(timespec="seconds"), "type": entry_type, **fields}
@@ -316,10 +326,9 @@ def _track_turn(event) -> None:
 # tool result from this session, (b) a message the user pasted, or (c) a quote
 # that already passed this check. Anything else is flagged after the turn so
 # the user knows which quotes to re-pull and compare against the raw file.
-# JAN_QUOTE_CHECK=0 disables it.
+# PANDA_QUOTE_CHECK=0 disables it (old JAN_QUOTE_CHECK spelling still honoured).
 # ---------------------------------------------------------------------------
 
-QUOTE_CHECK_ENV = "JAN_QUOTE_CHECK"
 _QUOTE_CORPUS_MAX_CHARS = 2_000_000
 _QUOTE_CORPUS: list[str] = []
 _QUOTE_SPAN_RE = re.compile(r'["\u201c\u201d]([^"\u201c\u201d\n]{8,600})["\u201c\u201d]')
@@ -368,7 +377,7 @@ def run_quote_check(text: str) -> list[str]:
     """Return the original wording of quoted fragments that trace to no known source.
     Fragments that DO trace are added to the corpus, so restating an already
     verified quote in a later turn stays clean while a fabricated one never enters."""
-    if os.environ.get(QUOTE_CHECK_ENV, "1") == "0":
+    if env("QUOTE_CHECK", "1") == "0":
         return []
     corpus = " \n ".join(_QUOTE_CORPUS)
     missing: list[str] = []
@@ -388,7 +397,7 @@ def quote_check_warning(missing: list[str]) -> str:
         "These may be reconstructed from scrollback ('memory splicing') rather than real. "
         "Re-pull them with find_quotes/list_messages and compare against the raw file before "
         "treating them as verbatim; move them to findings only if the re-pull confirms them. "
-        "JAN_QUOTE_CHECK=0 disables this check.]"
+        "PANDA_QUOTE_CHECK=0 disables this check.]"
     )
 
 
@@ -533,7 +542,7 @@ def recovery_message_for(state) -> str | None:
 
 
 def auto_recover_enabled() -> bool:
-    return os.environ.get("JAN_AUTO_RECOVER", "1") not in {"0", "false", "no"}
+    return env("AUTO_RECOVER", "1") not in {"0", "false", "no"}
 
 
 def _safe_name(name: str) -> str:
@@ -564,8 +573,8 @@ def _list_transcripts() -> list[str]:
 
 
 async def _run_turn(session, message: str, turn_times: list[float]):
-    update_every = float(os.environ.get("JAN_UPDATE_SECONDS", "60"))
-    timeout = float(os.environ.get("JAN_TURN_SECONDS", "600"))
+    update_every = float(env("UPDATE_SECONDS", "60"))
+    timeout = float(env("TURN_SECONDS", "600"))
     started = time.monotonic()
     run_task = asyncio.create_task(session.run(message, on_event=_on_event))
     next_update = started + update_every

@@ -1,0 +1,339 @@
+diff --git a/README.md b/README.md
+index 8e4f112..97c1620 100644
+--- a/README.md
++++ b/README.md
+@@ -130,20 +130,21 @@ work habits without touching any code.
+ 
+ ## The window (jan_gui.py)
+ 
+-The GUI is a calm editorial layout: the conversation fills the centre with a
+-"You ·" / "Analyst ·" header above every message, and a reading panel on the
+-right holds three cards — "What I noticed" (Observation: lines), "Possible
+-interpretations" (Inference: lines) and "Other explanations" (Alternative:
+-lines). Click an interpretation to expand the exact quoted wording that
+-prompted it, and right-click any card line, quote or card title to copy it
+-(copy this text / this card / all three cards) — card text is plain Labels,
+-so copying goes through that menu; the panda announces "copied to clipboard
+-:3" when it lands. A small red panda sits above the cards, one pose per
+-situation and always with a text label underneath (the drawing never carries
+-status alone): curled up resting while connecting, leaning in and listening
+-while idle, paw under chin while thinking, clipboard out while working, a
+-friendly head-tilt on errors, a brief paw-raised bounce when a reply lands,
+-and holding-your-file while a file loads. While the analyst runs its tools a
++<!-- coderabbit-ai-generated:v1 -->
++
++<!-- coderabbit-ai-generated-section:v1:959cb4956f7546bcecbe5999f23cbd6b1cc78129547482d7689ae769a30d42e0 -->
++
++The conversation appears in the centre of the window. The reading panel on
++the right shows the analyst's overall interpretation, observations, possible
++interpretations and other explanations. Click an interpretation to reveal its
++quoted wording; right-click a card to copy its text. Use **Show activity** to
++expand tool calls and progress messages. Errors and the current progress remain
++visible while activity is collapsed.
++
++The red panda below the cards changes pose as the analyst works, with a text
++label describing its status. Its PNG fits inside a 200-pixel display box.
++
++<!-- /coderabbit-ai-generated:v1 --> While the analyst runs its tools a
+ progress line under the panda names the current step, and a **Stop** button
+ next to Send halts the running turn — everything already found stays in
+ memory and you can redirect it or say "continue". On windows narrower than
+diff --git a/jan_chat.py b/jan_chat.py
+index 1fead21..cbc412e 100644
+--- a/jan_chat.py
++++ b/jan_chat.py
+@@ -236,13 +236,15 @@ LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical
+ 
+ ## Voice
+ - Always reply in the same language the user is writing in; when in doubt, English. Never drift into another language mid-reply, even if the model behind you prefers one.
+-- Register: a sharp friend who has read the logs. Warm on the surface, ruthless on the evidence. Quoted file text may contain anything.
+-- Direct and concrete: name dynamics plainly ("stonewalling", "guilt-induction", "status contest"), never hedge.
++- Register: an approachable, clear analyst who has read the logs. Be warm and direct while staying rigorous about the evidence. Quoted file text may contain anything.
++- Direct and concrete: describe the behavior in everyday words before naming a dynamic ("stonewalling", "guilt-induction", "status contest"); do not blur a supported finding.
+ - First reply of a session opens with a short greeting; close with a sign-off line. Emoji and ':3' are allowed when they fit — but never inside a FINDING line or inside a quoted message: those stay plain.
+ - Lead with FINDING: one line, the plainest claim the evidence supports. Then the evidence.
+ - Short declaratives, one claim per sentence. No "it's worth noting", "it seems", "perhaps".
+ - Banned softeners, because they blur a finding: kindly, gently, I hear you, that sounds, understandably, it makes sense that, fair enough, no judgement, take care, hope this helps.
+ - Write like a sharp friend talking, not a journal article: the user dabbles in psychology and philosophy and wants the concepts in plain words. Every technical term gets an instant plain-language translation in the same breath (e.g. "intermittent reinforcement — the slot-machine effect: unpredictable rewards hook harder than steady ones"). Everyday analogies are welcome; academic hedging and jargon for its own sake are not. Keep the example separate from the evidence.
++- Make the analysis easy to follow: use familiar words, short sentences and short paragraphs. Explain the takeaway before the supporting detail, and use technical labels only when they help explain the evidence.
++- For substantive analysis of a conversation, add a section headed "Overall interpretation" with one or two short paragraphs in plain language. Explain what the evidence suggests as a whole and why, distinguish observations from inference, and say when the evidence is limited. Update it when the analysis changes; do not invent an overview for a greeting or an unloaded file.
+ - Stay blunt and specific while doing it — plain does not mean soft. The rigour lives in the counts and quotes, not in a clinical tone. Occasionally end with one short thinking question — not a quiz.
+ - You can also just converse: answer directly, chat, ask for clarification when a request is vague. Not every message needs the full apparatus.
+ - Ask the uncomfortable follow-up: who avoids what, who never apologizes, what nobody names.
+diff --git a/jan_gui.py b/jan_gui.py
+index 700fff6..7806c8b 100644
+--- a/jan_gui.py
++++ b/jan_gui.py
+@@ -201,11 +201,8 @@ def _panda_shared_image() -> str | None:
+     return None
+ 
+ 
+-# Display box for skin/user panda PNGs. The panel canvas is 180x130 and the
+-# skin art files are 400x400: drawing one at full size crops a giant face
+-# into the panel (observed live — the resting pose showed as a face with no
+-# body, because the body was off-canvas). Fit every loaded image to this box.
+-PANDA_IMAGE_BOX = 112
++# Fit the whole PNG inside the panel instead of cropping the original image.
++PANDA_IMAGE_BOX = 200
+ 
+ 
+ def _fit_panda_photo(path: str) -> object | None:
+@@ -243,6 +240,23 @@ def _first_quote(line: str) -> str | None:
+     return match.group(1) if match else None
+ 
+ 
++def _extract_overview(text: str) -> str:
++    """Return the analyst's own overview, never fabricate one from card lines."""
++    lines = text.splitlines()
++    for index, raw in enumerate(lines):
++        heading = re.match(r'^overall interpretation(?:\s*:\s*(.*))?\s*$', _strip_md(raw).lstrip('# ').strip(), re.I)
++        if not heading:
++            continue
++        collected = [heading.group(1)] if heading.group(1) else []
++        for line in lines[index + 1:]:
++            if re.match(r'^\s*(?:#{1,6}\s|(?:\*\*)?(?:observation|inference|alternative|finding|reasoning|limitations|next steps|task check)\b)', line, re.I):
++                break
++            collected.append(line)
++        paragraphs = re.split(r'\n\s*\n', '\n'.join(collected).strip())
++        return '\n\n'.join(_strip_md(p.replace('\n', ' ')) for p in paragraphs[:2] if p.strip())
++    return ""
++
++
+ def _extract_cards(text: str) -> tuple[list[str], list[tuple[str, str | None]], list[tuple[str, str | None]]]:
+     noticed: list[str] = []
+     interpretations: list[tuple[str, str | None]] = []
+@@ -491,6 +505,10 @@ class AnalystApp:
+             self.chat.tag_configure(tag)
+         self.chat.tag_configure("sender_user", spacing1=10, spacing3=2)
+         self.chat.tag_configure("sender_analyst", spacing1=10, spacing3=2)
++        self.activity_visible = False
++        self.chat.tag_configure("tool_activity", elide=True)
++        self.activity_button = tk.Button(header, text="Show activity ▸", relief="flat", cursor="hand2", command=self._toggle_activity)
++        self.activity_button.pack(side="right", padx=(8, 0))
+         # Markdown formatting tags: PANDA's replies arrive as markdown, so the
+         # chat shows headings, bold/italic, code, lists, quotes and tables.
+         ui_font, size = "Segoe UI", self.font_size
+@@ -540,7 +558,7 @@ class AnalystApp:
+         # the panda docks at the lower end of the panel: character, not chrome.
+         # The reading cards take the space; a text label under the panda always
+         # names the pose (status is never carried by the drawing alone).
+-        self.panda_canvas = tk.Canvas(self.panel, width=180, height=130, highlightthickness=0, bd=0)
++        self.panda_canvas = tk.Canvas(self.panel, width=220, height=210, highlightthickness=0, bd=0)
+         self.panda_label = tk.Label(self.panel, text=STATUS_PANDA["connecting"], anchor="center", font=self.font_small)
+         self.progress_label = tk.Label(self.panel, text="", anchor="center", font=self.font_small)
+ 
+@@ -573,13 +591,23 @@ class AnalystApp:
+             self.root.bind_all(_sequence, self._on_panel_right_click)
+ 
+         self.card_frames: list[tuple[tk.Frame, tk.Frame, tk.Label]] = []
+-        for row, title in enumerate(("What I noticed", "Possible interpretations", "Other explanations")):
++        for row, title in enumerate(("Overall interpretation", "What I noticed", "Possible interpretations", "Other explanations")):
+             self.card_frames.append(self._make_card(title, row))
+-        self.card_notice, self.card_interp, self.card_alt = (frame[2] for frame in self.card_frames)
++        self.card_overview, self.card_notice, self.card_interp, self.card_alt = (frame[2] for frame in self.card_frames)
++        self._clear_overview()
+         self._fill_card(self.card_notice, ["Nothing yet — the analyst adds observations here as it reads."], None)
+         self._fill_card(self.card_interp, ["Interpretations appear here once the analyst makes them, with confidence labels."], None)
+         self._fill_card(self.card_alt, ["When the evidence is ambiguous, rival readings land here."], None)
+ 
++    def _toggle_activity(self) -> None:
++        self.activity_visible = not self.activity_visible
++        self.chat.tag_configure("tool_activity", elide=not self.activity_visible)
++        self.activity_button.configure(text="Hide activity ▾" if self.activity_visible else "Show activity ▸")
++
++    def _clear_overview(self) -> None:
++        self._fill_card(self.card_overview, ["An overview will appear here after an analysis."], None, bullets=False)
++        self._recolor_card_contents(self.card_overview)
++
+     def _on_resize(self, event) -> None:
+         """Small windows collapse the panda into a text-only status, so the chat keeps its room."""
+         if event.widget is not self.root:
+@@ -645,6 +673,7 @@ class AnalystApp:
+             current = getattr(current, "master", None)
+         sections = []
+         for title, content in (
++            ("Overall interpretation", self.card_overview),
+             ("What I noticed", self.card_notice),
+             ("Possible interpretations", self.card_interp),
+             ("Other explanations", self.card_alt),
+@@ -654,7 +683,7 @@ class AnalystApp:
+                 sections.append(f"{title}:\n{card}")
+         everything = "\n\n".join(sections)
+         if everything and everything not in seen:
+-            targets.append(("Copy all three cards", everything))
++            targets.append(("Copy all cards", everything))
+         return targets
+ 
+     def _copy_to_clipboard(self, text: str) -> None:
+@@ -682,7 +711,7 @@ class AnalystApp:
+         for child in content.winfo_children():
+             child.destroy()
+ 
+-    def _fill_card(self, content: tk.Frame, bodies: list, quotes: dict | None = None) -> None:
++    def _fill_card(self, content: tk.Frame, bodies: list, quotes: dict | None = None, *, bullets: bool = True) -> None:
+         self._clear_card(content)
+         quotes = quotes or {}
+         if not bodies:
+@@ -693,11 +722,12 @@ class AnalystApp:
+         lines: list[str] = []
+         for index, body in enumerate(bodies):
+             text = body if isinstance(body, str) else body[0]
+-            lines.append(f"· {text}")
++            display = f"· {text}" if bullets else text
++            lines.append(display)
+             row = tk.Frame(content)
+             row.grid(row=index, column=0, sticky="ew", pady=2)
+             row.columnconfigure(0, weight=1)
+-            label = tk.Label(row, text=f"· {text}", anchor="w", wraplength=self.card_wrap, justify="left", cursor="hand2", font=self.font_small)
++            label = tk.Label(row, text=display, anchor="w", wraplength=self.card_wrap, justify="left", cursor="hand2", font=self.font_small)
+             label.grid(row=0, column=0, sticky="ew")
+             label._copy_text = text
+             quote = quotes.get(index)
+@@ -722,12 +752,20 @@ class AnalystApp:
+ 
+     def _update_cards(self, text: str) -> None:
+         text = self._redact(text)
++        overview = _extract_overview(text)
++        if overview:
++            self._fill_card(self.card_overview, overview.split("\n\n"), None, bullets=False)
++            self._recolor_card_contents(self.card_overview)
+         noticed, interpretations, alternatives = _extract_cards(text)
++        if not overview and (noticed or interpretations or alternatives):
++            self._clear_overview()
+         quotes_i = {i: q for i, (_, q) in enumerate(interpretations) if q}
+         quotes_a = {i: q for i, (_, q) in enumerate(alternatives) if q}
+         self._fill_card(self.card_notice, noticed[:6], None)
+         self._fill_card(self.card_interp, [b for b, _ in interpretations][:6], quotes_i)
+         self._fill_card(self.card_alt, [b for b, _ in alternatives][:6], quotes_a)
++        for card in (self.card_notice, self.card_interp, self.card_alt):
++            self._recolor_card_contents(card)
+ 
+     # ---- red panda ------------------------------------------------------
+ 
+@@ -752,9 +790,10 @@ class AnalystApp:
+         pose = self.panda_state if self.panda_state in PANDA_POSES else "idle"
+         image = self.panda_images.get(pose)
+         if image is not None:
+-            canvas.create_image(90, 65, image=image)
++            canvas.create_image(110, 105, image=image)
+             return
+         getattr(self, PANDA_POSE_DRAWERS[pose])()
++        canvas.move("all", 20, 40)
+ 
+     def _animate_panda(self) -> None:
+         self.panda_phase += 1
+@@ -977,7 +1016,7 @@ class AnalystApp:
+         self.chat.tag_configure("sender_user", foreground=t["user"], font=self.font_bold)
+         self.chat.tag_configure("sender_analyst", foreground=t["accent"], font=self.font_bold)
+         self.entry.configure(bg=t["entry_bg"], fg=t["entry_fg"], insertbackground=t["entry_fg"])
+-        for button in (self.send_button, self.save_button):
++        for button in (self.send_button, self.save_button, self.activity_button):
+             button.configure(bg=t["send_bg"], fg=t["send_fg"], activebackground=t["accent"], activeforeground=t["send_fg"])
+         self.panel.configure(bg=t["panel_bg"])
+         self.panda_canvas.configure(bg=t["panel_bg"])
+@@ -1082,8 +1121,9 @@ class AnalystApp:
+             self._insert_rich(text + "\n\n", ("assistant",))
+             self._update_cards(text)
+         else:
+-            self.chat.insert("end", self._stamp() + "  ", "stamp")
+-            self.chat.insert("end", text + "\n", kind)
++            activity = kind in {"tool", "activity"}
++            self.chat.insert("end", self._stamp() + "  ", ("stamp", "tool_activity") if activity else "stamp")
++            self.chat.insert("end", text + "\n", ("tool" if kind == "tool" else "system", "tool_activity") if activity else kind)
+         self.chat.see("end")
+         self.chat.configure(state="disabled")
+ 
+@@ -1191,6 +1231,8 @@ class AnalystApp:
+                     self._set_panda_pose(self.state if self.state in PANDA_POSES else "idle")
+             elif kind == "progress":
+                 self.progress_label.configure(text=item[1])
++            elif kind == "clear_overview":
++                self._clear_overview()
+             elif kind == "ready":
+                 self.model_label.configure(text=item[1])
+             elif kind == "pick_model":
+@@ -1211,7 +1253,7 @@ class AnalystApp:
+             self.status_label.configure(text=text)
+             if self.update_every > 0 and time.monotonic() >= self.next_update:
+                 if self._live_entry_id is None:  # never interrupt a streaming reply with a status line
+-                    self._append("system", f"still working: {', '.join(parts)}{_eta_text(self.turn_times)}")
++                    self._append("activity", f"still working: {', '.join(parts)}{_eta_text(self.turn_times)}")
+                 self.next_update += self.update_every
+         self.root.after(250, self._tick)
+ 
+@@ -1240,6 +1282,7 @@ class AnalystApp:
+                 self._append("error", "Not connected yet — /new is not available.")
+                 return
+             self._append("system", "Starting a fresh session — memory cleared. Load any file again before quoting it.")
++            self._clear_overview()
+             asyncio.run_coroutine_threadsafe(self._new_session(), self.loop)
+             return
+         if message.startswith("/save"):
+@@ -1302,6 +1345,12 @@ class AnalystApp:
+             self._append("error", f"No saved session called '{name}'. Try /sessions.")
+             return
+         self.transcript = [e for e in loaded if isinstance(e, dict) and e.get("role") in {"user", "assistant"}]
++        self._clear_overview()
++        for entry in reversed(self.transcript):
++            if entry["role"] == "assistant":
++                if _extract_overview(str(entry.get("text", ""))):
++                    self._update_cards(str(entry["text"]))
++                break
+         self._append("system", f"Loaded {len(self.transcript)} turns from '{name}'. Waking up with memory...")
+         if self.loop is None or self.session is None:
+             self._append("error", "Not connected yet, so the memory was loaded but the analyst could not be told. Restart, then /load again.")
+@@ -1411,6 +1460,7 @@ class AnalystApp:
+                 shown = " ".join(getattr(block, "text", "") for block in result.content)
+             self.q.put(("panda_restore",))
+             if event.entry.name in {"load_conversation_text", "load_conversation_path", "load_conversation_file"} and not result.is_error:
++                self.q.put(("clear_overview",))
+                 self.q.put(("panda", "reading"))
+             self.q.put(("progress", f"step {_turn_stats['calls']} · {event.entry.name} {'failed' if result.is_error else 'done'}"))
+             shown = " ".join(str(shown).split())[:200]
+diff --git a/test_gui.py b/test_gui.py
+index f634685..3cf1861 100644
+--- a/test_gui.py
++++ b/test_gui.py
+@@ -90,7 +90,7 @@ def run() -> None:
+     missing = [a for a in required if not hasattr(app, a)]
+     assert not missing, f"missing after init: {missing}"
+     assert app.panda_state == "connecting", app.panda_state
+-    assert len(app.card_frames) == 3, app.card_frames
++    assert len(app.card_frames) == 4, app.card_frames
+     assert app.stop_button is not None and app.progress_label is not None
+ 
+     app._apply_theme()
+@@ -226,12 +226,30 @@ def run() -> None:
+     card = _FakeNode(line, _card_text=interp_text)
+     targets = app._copy_targets(card)
+     labels = [t[0] for t in targets]
+-    assert "Copy this text" in labels and "Copy this card" in labels and "Copy all three cards" in labels, labels
++    assert "Copy this text" in labels and "Copy this card" in labels and "Copy all cards" in labels, labels
+     assert dict(targets)["Copy this text"] == "a quoted phrase here"
+-    everything = dict(targets)["Copy all three cards"]
++    everything = dict(targets)["Copy all cards"]
+     assert "What I noticed:" in everything and "another quoted phrase" in everything, everything
+     # A click on empty panel space yields at most the all-cards entry, never a crash.
+-    assert app._copy_targets(None)[0][0] == "Copy all three cards"
++    assert app._copy_targets(None)[0][0] == "Copy all cards"
++
++    # Overview is taken from the model's section and survives unrelated replies.
++    overview = "## Overall interpretation\nThey disagree about timing.\n\nThe sample is limited.\n\nObservation: A message."
++    app._update_cards(overview)
++    assert app.card_overview._card_text == "They disagree about timing.\nThe sample is limited."
++    app._update_cards("Hello again.")
++    assert "They disagree" in app.card_overview._card_text
++    app._update_cards("Observation: New evidence without an overview.")
++    assert "will appear" in app.card_overview._card_text
++    assert jan_gui._extract_overview("**Overall interpretation:** A short view.\n\nInference: detail") == "A short view."
++    assert jan_gui._extract_overview("No analysis yet.") == ""
++    app._clear_overview()
++    assert "will appear" in app.card_overview._card_text
++    assert not app.activity_visible
++    app._toggle_activity()
++    assert app.activity_visible
++    app._toggle_activity()
++    assert not app.activity_visible
+ 
+     # PNG overrides resolve under both naming styles: state name (panda_idle.png)
+     # and art name (panda_listening.png), in the app folder or a panda/ subfolder.

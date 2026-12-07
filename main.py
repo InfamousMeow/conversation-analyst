@@ -1371,6 +1371,51 @@ async def regex_scan(
 
 
 @agents.tool(model_access="direct")
+async def readability(ctx: agents.ToolCallbackContext, /, dataset_id: str) -> dict:
+    """Reading complexity per speaker (computed): Flesch Reading Ease, Flesch-Kincaid grade, polysyllable load — for comparing speakers or time periods, not school grades."""
+    record = _get(ctx.session.id, dataset_id)
+    if record["messages"] is None:
+        raise agents.ToolError("readability works on conversation content; use dataset_stats for CSV data.")
+    import panda_nlp
+
+    per_speaker_texts: dict[str, list[str]] = {}
+    for message in record["messages"]:
+        per_speaker_texts.setdefault(message["speaker"], []).append(message["text"])
+    try:
+        per_speaker = {who: panda_nlp.readability_scores(texts) for who, texts in sorted(per_speaker_texts.items())}
+    except RuntimeError as error:
+        raise agents.ToolError(str(error)) from error
+    return {
+        "engine": "textstat Flesch formulas (offline, deterministic)",
+        "messages_analysed": len(record["messages"]),
+        "per_speaker": per_speaker,
+    }
+
+
+@agents.tool(model_access="direct")
+async def statement_markers(
+    ctx: agents.ToolCallbackContext,
+    /,
+    dataset_id: str,
+    speaker: Annotated[str | None, Field(description="Restrict to one speaker; omit for everyone.")] = None,
+    from_date: Annotated[str | None, Field(description="Only analyse messages on/after this date, YYYY-MM-DD.")] = None,
+    to_date: Annotated[str | None, Field(description="Only analyse messages on/before this date, YYYY-MM-DD.")] = None,
+) -> dict:
+    """Forensic statement markers (computed): CBCA / Reality Monitoring criteria counted with transparent regex — counts, rates and example passages. Maps linguistic structure; never a deception or intent verdict."""
+    record = _get(ctx.session.id, dataset_id)
+    if record["messages"] is None:
+        raise agents.ToolError("statement_markers works on conversation content; use dataset_stats for CSV data.")
+    import panda_forensics
+
+    messages = _date_filter(record["messages"], from_date, to_date, record["title"])
+    if speaker is not None:
+        messages = [m for m in messages if m["speaker"] == speaker]
+        if not messages:
+            raise agents.ToolError(f"No speaker named '{speaker}'. Call dataset_stats to list the speakers.")
+    return panda_forensics.marker_hits(messages)
+
+
+@agents.tool(model_access="direct")
 async def crosstab(
     ctx: agents.ToolCallbackContext,
     /,
@@ -1418,7 +1463,7 @@ INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psycho
 ## Method — real numbers only
 1. The user gives a Google Drive link or file name. Use the google_drive_mcp connector tools: get_file_metadata or search_files (to resolve the link to a file_id, title, mime_type), then download_file_content (it returns base64 content; for Google Sheets, text/csv export is fine). For .html files download_file_content is fine too.
 2. Immediately call load_conversation_file with the file_id, title, mime_type and base64 content. It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.
-3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, list_messages to read raw messages verbatim in a date range (use it to browse and pick real quotes instead of searching), activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), sentiment_timeline for measured per-day/per-speaker mood curves (VADER - use for any question about mood, warmth or going cold, never guess tone from memory), linguistic_profile for grammar-level register (pronoun persons, sentence lengths, named people/places mentioned - spaCy), emotion_categories for LIWC-style psychological category counts per speaker (Empath: love, anger, fear, power, sadness...), stylometry for writing-hand fingerprints and authorship distance between speakers (Burrows's Delta - use for 'do these texts read like the same person'), regex_scan for structural patterns (ALL-CAPS runs, repeated characters, links, phone numbers - anything count_terms cannot express), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms, find_quotes and list_messages to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Copy dataset_id values exactly from tool results; never construct one. Never repeat an identical tool call with the same arguments: reuse the result you already have. If a load result contains 'full_text', the complete conversation is already in your context — do not call list_messages for that file; quote and analyse directly from full_text.
+3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, list_messages to read raw messages verbatim in a date range (use it to browse and pick real quotes instead of searching), activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), sentiment_timeline for measured per-day/per-speaker mood curves (VADER - use for any question about mood, warmth or going cold, never guess tone from memory), linguistic_profile for grammar-level register (pronoun persons, sentence lengths, named people/places mentioned - spaCy), emotion_categories for LIWC-style psychological category counts per speaker (Empath: love, anger, fear, power, sadness...), stylometry for writing-hand fingerprints and authorship distance between speakers (Burrows's Delta - use for 'do these texts read like the same person'), regex_scan for structural patterns (ALL-CAPS runs, repeated characters, links, phone numbers - anything count_terms cannot express), readability for reading-complexity per speaker (Flesch scores - compare speakers or periods, never school-grade readings of short messages), statement_markers for forensic statement analysis (CBCA / Reality Monitoring criteria counted with transparent regex: contextual detail, reproduced speech, memory doubt, corrections, perceptual/spatial/temporal detail - always report counts WITH their example passages, frame results as structure-mapping between speakers or across time, and NEVER claim a marker count proves deception or intent), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms, find_quotes and list_messages to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Copy dataset_id values exactly from tool results; never construct one. Never repeat an identical tool call with the same arguments: reuse the result you already have. If a load result contains 'full_text', the complete conversation is already in your context — do not call list_messages for that file; quote and analyse directly from full_text.
 4. Quote the actual text with find_quotes when you make a claim about what someone said. Quote precisely, verbatim, inside quotation marks; do not paraphrase and present it as a quote. An analysis without quotes from the file is an opinion, not an analysis. Never reconstruct a quote from memory of earlier turns: reuse a quote only when it is visible in a tool result in front of you, otherwise re-pull it first. A 0-match sweep proves a string is absent only - it never licenses replacement quotes without their own tool results.
 5. If a dataset_id is unknown or a tool says the file is no longer loaded, re-download and load it again without asking.
 6. If the data genuinely cannot support a claim (e.g. tone, sarcasm, what happened outside the transcript), say so explicitly, then reason about it as clearly labeled interpretation, never as counted fact.

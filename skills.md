@@ -117,3 +117,29 @@ Measurement:
   ALL-CAPS runs, repeated characters ("sooooo"), links, phone numbers,
   time patterns, verbatim repeated phrases. Give it a real regex; report
   hits with message indexes so quotes can be re-pulled beside them.
+- readability — Flesch Reading Ease, Flesch-Kincaid grade and polysyllable
+  load per speaker (textstat, offline, deterministic). Use for register
+  comparisons: does one speaker write visibly more complex than the other,
+  did someone's writing get simpler/flatter after a date. The formulas were
+  normed on prose, not chat — compare speakers or periods against each
+  other, never against school-grade meanings of a three-word message.
+- statement_markers — forensic statement analysis, the transparent kind:
+  counts CBCA (Criteria-Based Content Analysis) and Reality Monitoring
+  criteria with plain regex — contextual embeddings, reproduced speech,
+  attribution of intent, spontaneous corrections, memory doubt,
+  self-deprecation, pardoning language, subjective experience, perceptual/
+  spatial/temporal detail, affect, verifiable specifics — each with rates
+  per 1000 words AND the example passages behind the counts. The framing
+  rule is absolute: these frameworks are decision support (CBCA's
+  meta-analytic accuracy is ~70%, Amado et al. 2016; it was built for
+  child-witness interviews), so report structure mapped, never deception
+  proven. Compare speakers or time periods, read the examples, and say so
+  when a marker is absent as well as when it is present. SCAN is excluded
+  on purpose: no empirical support. PANDA maps linguistic markers;
+  PANDA does not guess intent.
+- /verifyaudit — recomputes the audit log's hash chain and reports whether
+  any past record was edited or deleted (records chain via seq + prev_hash
+  + own SHA-256; tool results are stored only as hash + byte length, never
+  as content). Run it whenever you want proof the operational log is
+  untouched; a "chain intact" verdict means every record since the first
+  one is byte-identical to what was written at execution time.

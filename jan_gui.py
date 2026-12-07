@@ -1509,6 +1509,16 @@ class AnalystApp(Workspace):
             names = secure.list_chats(local.chat_folder(self.project))
             self._append("system", "Saved sessions: " + (", ".join(f"{name} [{kind}]" for name, kind in names) if names else "(none yet)"))
             return
+        if message == "/verifyaudit":
+            self.entry.delete("1.0", "end")
+            verdict = jan_chat.verify_audit_log()
+            if verdict["ok"]:
+                legacy = f", {verdict['legacy']} pre-chain" if verdict["legacy"] else ""
+                self._append("system", f"Audit trail verified: {verdict['records']} hashed records{legacy} — chain intact, no tampering found.")
+            else:
+                self._append("error", f"AUDIT TRAIL PROBLEM at record {verdict['broken_at']}: {verdict['problem']}")
+            jan_chat._audit("audit_verified", ok=verdict["ok"])
+            return
         if self.state == "thinking" and (message == "/new" or message.startswith("/load")):
             self._append("system", "Finish or stop the current turn before switching sessions.")
             return
@@ -2031,6 +2041,15 @@ class AnalystApp(Workspace):
                     self.q.put(("chat", "error", f"[Turn failed: {error.code} {error.message}]"))
             case _:
                 self.q.put(("chat", "system", f"[{type(state).__name__}]"))
+        if isinstance(state, jan_chat.agents.Completed):
+            elapsed = int(time.monotonic() - self.turn_started) if self.turn_started is not None else 0
+            jan_chat._audit("turn_completed", elapsed_seconds=elapsed)
+        elif isinstance(state, jan_chat.agents.Failed):
+            jan_chat._audit(
+                "turn_failed",
+                code=str(getattr(state.error, "code", "unknown")),
+                message=str(getattr(state.error, "message", "")),
+            )
         self.q.put(("state", "idle"))
 
     def _close(self) -> None:

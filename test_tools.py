@@ -1,6 +1,7 @@
 """Tests for the fixed loading/analysis tools. Run: uv run python test_tools.py"""
 
 import asyncio
+import json
 import base64
 import os
 import sys
@@ -664,6 +665,59 @@ async def run() -> None:
         raise AssertionError("expected ToolError for unknown speaker")
     except Exception as error:
         assert "No speaker named" in str(error), error
+
+    # ---- evidence packet NLP enrichment (long-file support) ----
+    # The verified-analysis packet cannot ship a multi-megabyte export to the
+    # model; instead it must carry whole-corpus computed statistics so the
+    # packet can answer mood/affect/register questions it previously had to
+    # refuse ("the packet contains no sentiment scores").
+    import panda_evidence as evidence
+
+    EVIDENCE_TXT = """[2021-01-05 09:12] Ana: I am so incredibly happy today, this is wonderful news and I feel fantastic and delighted.
+[2021-01-05 09:20] Ben: whatever. this is terrible and everything is ruined, honestly awful.
+[2021-02-05 09:12] Ana: today was awful, I feel sad and hopeless about everything.
+[2021-02-05 09:20] Ben: things are looking up, great news at work, I am delighted and excited.
+[2021-03-05 09:12] Ana: best day ever, amazing wonderful brilliant fantastic!
+[2021-03-05 09:20] Ben: I don't remember what happened, not sure, maybe it was fine.
+"""
+    record = {"title": "evidence-chat.txt", "format": "txt",
+              "messages": main._parse_conversation(EVIDENCE_TXT), "parse_checks": {}}
+    assert len(record["messages"]) == 6
+    packet = evidence.build_packet("pkt1", record, main._parse_ts,
+                                   "sentiment timeline per speaker per week", sentence_level=True)
+    stats = {e["id"]: e["text"] for e in packet["entries"].values() if e["kind"] == "statistic"}
+    vader = [i for i, t in stats.items() if "VADER sentiment over all messages" in t]
+    assert len(vader) == 2 and any("Ana" in stats[i] for i in vader), stats
+    assert any("monthly mean compound" in t for t in stats.values()), stats
+    assert any("mood swing" in t for t in stats.values()), stats
+    extremes = [t for t in stats.values() if "most negative messages" in t]
+    assert extremes and "source row 3" in extremes[0] and "compound -" in extremes[0], extremes
+    assert any("Readability (textstat" in t for t in stats.values()), stats
+    assert any("Statement markers per 1000 words" in t for t in stats.values()), stats
+    assert any("not a deception test" in t for t in stats.values()), stats
+    # The verifier must accept an observable finding anchored on a computed stat.
+    draft = json.dumps({"status": "ok", "reason": "", "findings": [{
+        "classification": "observable", "support": [vader[0]], "challenges": [], "background": [],
+        "interpretation": "", "alternative": "", "missing": "", "distinguish": "",
+        "confidence": "tentative", "category": "", "earlier": "", "later": ""}]})
+    assert len(evidence.validate(draft, packet)["findings"]) == 1
+    # Determinism: same conversation, same statistics, byte for byte.
+    packet2 = evidence.build_packet("pkt1", record, main._parse_ts,
+                                    "sentiment timeline per speaker per week", sentence_level=True)
+    stats2 = {e["id"]: e["text"] for e in packet2["entries"].values() if e["kind"] == "statistic"}
+    assert stats == stats2, "packet statistics are not deterministic"
+    # A missing optional engine must never break the packet.
+    saved_nlp = sys.modules.get("panda_nlp")
+    try:
+        sys.modules["panda_nlp"] = None
+        bare = evidence.build_packet("pkt1", record, main._parse_ts, "sentiment", sentence_level=True)
+        bare_stats = [e["text"] for e in bare["entries"].values() if e["kind"] == "statistic"]
+        assert bare_stats and not any("VADER" in t or "Readability" in t for t in bare_stats), bare_stats
+    finally:
+        if saved_nlp is None:
+            sys.modules.pop("panda_nlp", None)
+        else:
+            sys.modules["panda_nlp"] = saved_nlp
 
     print("All tool tests passed.")
 

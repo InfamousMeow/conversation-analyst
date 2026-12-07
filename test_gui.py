@@ -4,9 +4,13 @@ Catches runtime crashes (missing helpers, attribute-order bugs) that py_compile 
 Run: uv run python test_gui.py
 """
 
+import asyncio
 import os
+from pathlib import Path
 import sys
 import types
+from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock, patch
 
 
 class _StubObj:
@@ -72,6 +76,9 @@ class _StubModule(types.ModuleType):
 for _name in ("tkinter", "tkinter.scrolledtext", "tkinter.simpledialog"):
     sys.modules[_name] = _StubModule(_name)
 
+sys.modules["tkinter"].ttk = _StubModule("tkinter.ttk")
+sys.modules["tkinter"].font = types.SimpleNamespace(families=lambda _root: ())
+
 import jan_gui
 
 
@@ -90,8 +97,51 @@ def run() -> None:
     missing = [a for a in required if not hasattr(app, a)]
     assert not missing, f"missing after init: {missing}"
     assert app.panda_state == "connecting", app.panda_state
-    assert len(app.card_frames) == 3, app.card_frames
+    assert len(app.card_frames) == 4, app.card_frames
     assert app.stop_button is not None and app.progress_label is not None
+
+    # Save the latest completed reply, with the same masking as the GUI.
+    app.transcript = [
+        {"role": "assistant", "text": "Old document."},
+        {"role": "assistant", "text": "Résumé for Alice"},
+        {"role": "user", "text": "Follow-up question"},
+    ]
+    app.redact_rules = app._load_redact_rules(["Alice"])
+    with TemporaryDirectory() as folder, patch("panda_projects.PROJECTS", Path(folder) / "data"):
+        target = Path(folder) / "document.txt"
+        with patch.object(jan_gui.filedialog, "asksaveasfilename", return_value=str(target), create=True):
+            app._on_save_text()
+        assert target.read_text(encoding="utf-8") == "Résumé for A\n"
+        with patch.object(jan_gui.filedialog, "asksaveasfilename", return_value="", create=True):
+            app._on_save_text()
+        assert list(Path(folder).glob("*.txt")) == [target]
+    app.redact_rules = []
+    app.transcript = []
+
+    # Research excerpts are explained in a separate session that has no file tools.
+    research_session = types.SimpleNamespace(cancel=AsyncMock())
+    primary_session = app.session
+    app.agent = types.SimpleNamespace(model="test-model", completion=None)
+    source = {
+        "title": "Stress", "kind": "Educational summary", "publisher": "MedlinePlus",
+        "url": "https://medlineplus.gov/stress.html", "excerpt": "Sample stress information.",
+    }
+    with (
+        patch.object(jan_gui.panda_research, "search_concept", return_value=([source], [])) as search,
+        patch.object(jan_gui.jan_chat.agents, "Agent") as create_agent,
+        patch.object(app, "_turn", new_callable=AsyncMock) as turn,
+    ):
+        create_agent.return_value.start_session = AsyncMock(return_value=research_session)
+        asyncio.run(app._research_turn("stress"))
+    search.assert_called_once_with("stress")
+    assert create_agent.call_args.kwargs["tools"] == []
+    assert turn.await_args.kwargs["session"] is research_session
+    assert "Sample stress information." in turn.await_args.args[0]
+    assert "https://medlineplus.gov/stress.html" in turn.await_args.kwargs["references"]
+    research_session.cancel.assert_awaited_once()
+    assert app.session is primary_session and app._research_session is None
+    while not app.q.empty():
+        app.q.get_nowait()
 
     app._apply_theme()
     for pose in ("thinking", "idle", "error", "connecting"):
@@ -123,7 +173,7 @@ def run() -> None:
 
     # Panda status design rule: the label always names the situation, so status
     # is never carried by the drawing alone. Every pose has a label.
-    assert set(jan_gui.STATUS_PANDA) == set(jan_gui.PANDA_POSES), jan_gui.STATUS_PANDA
+    assert set(jan_gui.PANDA_POSES) <= set(jan_gui.STATUS_PANDA), jan_gui.STATUS_PANDA
 
     # Stop control: pressing Stop while idle is a no-op; while thinking it sets
     # the flag and posts the system note (loop is None here, so nothing async runs).
@@ -226,12 +276,38 @@ def run() -> None:
     card = _FakeNode(line, _card_text=interp_text)
     targets = app._copy_targets(card)
     labels = [t[0] for t in targets]
-    assert "Copy this text" in labels and "Copy this card" in labels and "Copy all three cards" in labels, labels
+    assert "Copy this text" in labels and "Copy this card" in labels and "Copy all cards" in labels, labels
     assert dict(targets)["Copy this text"] == "a quoted phrase here"
-    everything = dict(targets)["Copy all three cards"]
+    everything = dict(targets)["Copy all cards"]
     assert "What I noticed:" in everything and "another quoted phrase" in everything, everything
     # A click on empty panel space yields at most the all-cards entry, never a crash.
-    assert app._copy_targets(None)[0][0] == "Copy all three cards"
+    assert app._copy_targets(None)[0][0] == "Copy all cards"
+
+    # Overview is taken from the model's section and survives unrelated replies.
+    overview = "## Overall interpretation\nThey disagree about timing.\n\nThe sample is limited.\n\nObservation: A message."
+    app._update_cards(overview)
+    assert app.card_overview._card_text == "They disagree about timing.\nThe sample is limited."
+    app._update_cards("Hello again.")
+    assert "They disagree" in app.card_overview._card_text
+    app._update_cards("Observation: New evidence without an overview.")
+    assert "No transcript loaded" in app.card_overview._card_text
+    assert jan_gui._extract_overview("**Overall interpretation:** A short view.\n\nInference: detail") == "A short view."
+    assert jan_gui._extract_overview("No analysis yet.") == ""
+    app._clear_overview()
+    assert "No transcript loaded" in app.card_overview._card_text
+    app.dataset = {"message_count": 2, "speakers": ["Ada", "Ben"],
+                   "digest": {"total_words": 8, "per_speaker": {"Ada": {"messages": 1}}}}
+    app._clear_analysis_cards()
+    assert "2 messages" in app.card_overview._card_text
+    assert "Ada: 1 message" in app.card_notice._card_text
+    assert jan_gui.looks_like_transcript("Ada: Are you free?\nBen: Yes.")
+    assert not jan_gui.looks_like_transcript("Question: Could you summarize this?")
+    app.dataset = None
+    assert not app.activity_visible
+    app._toggle_activity()
+    assert app.activity_visible
+    app._toggle_activity()
+    assert not app.activity_visible
 
     # PNG overrides resolve under both naming styles: state name (panda_idle.png)
     # and art name (panda_listening.png), in the app folder or a panda/ subfolder.

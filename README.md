@@ -86,15 +86,31 @@ comes from the instructions, not from censorship settings).
 
 `start-gui-openrouter.bat` runs the same agent against OpenRouter's
 OpenAI-compatible API — no Ollama, no model download, much faster replies.
-Setup: create a key at openrouter.ai/keys, save it as `openrouter_key.txt`
-in the app folder (gitignored), pick a model ID from openrouter.ai/models
-and save it as `openrouter_model.txt` in the same folder (one line, just the
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a3e75b2b5571f30dd0450ada7fc56c17d8877c392ca5b909f054c9fcd357ea79 -->
+
+Setup: create a key at openrouter.ai/keys. Open PANDA and choose **Settings →
+Add OpenRouter key** to store it in Windows Credential Manager. If you already
+use `openrouter_key.txt`, choose **Protect existing key**, then use **Remove
+key file** after checking the stored copy. The app checks that the copies match
+before deleting the file. Key files and explicit environment variables remain
+supported. Choose a model ID from openrouter.ai/models and save it as
+`openrouter_model.txt` in the app folder (one line, just the
+
+<!-- /coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9604fc1d75d7588e97c99b2477bb5643918ec9f527e2d77beff243ff29aaa5ad -->
+
 ID — both files survive re-downloads, unlike edits to the bat; no model file
-means `openrouter/free` auto-picks one). **Privacy warning: this edition
-(`:free` models cost nothing but rate-limit to ~50 requests/day without
-credits; `openrouter/free` auto-picks one). **Privacy warning: this edition
-sends your conversation text to the internet — for sensitive files use the
-Ollama edition, which keeps everything on your machine.**
+means `openrouter/free` auto-picks one).
+
+**Privacy:** The OpenRouter edition sends conversation text to its model provider.
+The Ollama edition keeps conversation analysis on your machine. The optional
+Research button sends the concept you enter to the search providers separately.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Every load result also carries a **digest** computed in Python at load time:
 per-speaker message/word counts with word shares, total size, average words
@@ -113,9 +129,15 @@ at launch, so your first real question skips it (the server's prompt cache
 keeps the prefix). Disable with `PANDA_WARMUP=0`.
 
 To keep the prompt (and therefore prefill time) small on a CPU-only machine,
-the local edition exposes a **lean tool set of 7**: `load_conversation_path`,
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3d02f12dea51c9c7b6c36e77a183df7db7c4c4aebe24a058637aae9b353bd2d2 -->
+
+the local edition exposes **eight tools**: `load_conversation_path`,
 `load_conversation_text`, `count_terms`, `find_quotes`, `list_messages`,
-`activity_timeline`, `linguistic_markers`. The tools the digest replaced
+`activity_timeline`, `linguistic_markers`, and `flag_anomalies`.
+
+<!-- /coderabbit-ai-generated:v1 --> The tools the digest replaced
 (`dataset_stats`) and the cold-path extras (CSV stats/crosstab, notes,
 knowledge-base and local-file search, attached-file loading) still exist in
 `main.py` for the cloud edition, but the local agent no longer carries their
@@ -128,27 +150,218 @@ counts with denominators, verbatim quotes with their surrounding lines, no
 re-loading a file the session already has). Edit it to retrain the agent's
 work habits without touching any code.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1902f4abe4971a4760fa0b69d17d768cd15c8c9d2f30e344d22d3e8355f85254 -->
+
+## Research and text documents
+
+- **Research** in the GUI looks up a general concept (for example, `attachment anxiety`).
+  PANDA reads journal abstracts indexed by [Europe PMC](https://europepmc.org/RestfulWebService)
+  and health education summaries from [MedlinePlus](https://medlineplus.gov/about/developers/webservices/).
+  It shows source links and paraphrases the excerpts that are relevant. Coverage varies by topic,
+  and a journal abstract is only a summary of the paper.
+- The search providers receive the concept you type when you submit the dialog.
+  Keep names and private messages out of that field. The explanation uses a separate
+  model session without conversation history or file tools.
+- To make a document, ask PANDA to draft one in chat, then click **Save reply**
+  and choose where to save its latest completed reply as a UTF-8 `.txt` file.
+  **Save chat** still saves the conversation for later use in PANDA.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:bc0fe649e8ee74eda55252b3ae88b8be20ce48af0e1e3955b2d365497fa61bd7 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b8349910da9fef066600570701f31f75e97dad2b76f1f659c80e86f9cd57ec12 -->
+
+## Evidence-first analysis
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:67cb15b49187bec7c03b28dd198eb4a8eafd55e12ee02497a85660031fc49f79 -->
+
+Load a transcript, then ask a question in Chat. PANDA checks exact sentence IDs
+and sends draft findings to a separate review session before publication.
+The review checks scope, competing evidence, alternative explanations and
+missing context. If the review cannot confirm a finding, PANDA withholds it.
+Click an ID such as **M8.S2** to see the exact sentence and its surroundings.
+An **S** reference points to a deterministic measurement.
+
+Results distinguish **Directly stated**, **Observable**, **Inferred**,
+**Alternative interpretation** and **Unknown**. Model verification is a second
+judgment over a limited evidence selection and can still be wrong. Analysis
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:cb1dd08c7b679df888a7a80a94743fc64c07ab98ce12d38aad678fe5df9d3014 -->
+
+and verification sessions have no file tools. PANDA asks permission before
+sharing transcript excerpts with a remote model. Restoring a saved chat opens
+its history locally; select the original files again to analyze them. Local
+loading and the Thread explorer do not send passages to a model.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fef5d2aa56f247cc0176ff7f4e3c1d5c27005ae6724bbc38b124a83ea740a829 -->
+
+- **Search conversation** ranks matching words, exact quoted phrases, participant
+  names and a small vocabulary of related concepts. Open a result to see the
+  original message. Matching user event notes are shown separately. Searches
+  stay on this computer and respect a numbered file range when included.
+- **Search saved research** ranks journal and educational excerpts in the active
+  project's existing research history. It makes no web request and keeps those
+  records separate from conversation evidence.
+- The analysis workflow retrieves supporting passages, validates a draft, then
+  searches for competing passages before a separate review. It checks for a stop
+  request or a change of source before using results. Retrieval is limited to the
+  active conversation and uses local ranking rules rather than embeddings.
+
+- **Thread explorer** proposes a link to an earlier sentence or a new thread.
+
+<!-- /coderabbit-ai-generated:v1 -->
+  It combines local concept and wording matches with speaker, speech act,
+  timing and possible co-reference cues. The heuristics are strongest in
+  English. Filter to the selected thread or prompts without a clear linked
+  response. Suggested links are hypotheses.
+- **Intent & perspectives** analyses up to four utterances relevant to the
+  passage or question you choose. It separates readings of the wording,
+  possible motives, conversational functions and misunderstandings; sender,
+  recipient, interaction and missing context are described separately.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+- **Data quality** reports missing or invalid timestamps, unidentified speakers,
+  incomplete messages, possible duplicates and parser concerns. Matched clocks
+  do not establish that all messages were exported.
+- **Timeline** compares matched periods, weekday and weekend rates, monthly
+  exposure, high activity, repeated text and long gaps. Initiations mean an
+  observed message after at least six hours; response figures are intervals
+  between adjacent dated messages by different speakers, not confirmed replies.
+  Timezone offsets are normalised to UTC; mixed offset and local timestamps
+  prevent timing comparisons. Partial calendar periods are marked.
+- **Profiles** describes measured communication and phrase matches per speaker.
+  It cannot infer personality or emotional investment from message counts.
+- **Mark event** saves a date and a user annotation in the active project for
+  the loaded dataset. Comparison windows are equal and exclude the event day.
+  The annotation is not independently verified.
+- **Consistency** compares dated statements from the same speaker. The model
+  can flag a possible contradiction, change in recollection, additional
+  information, ambiguity or a context-dependent difference. These are
+  candidates for review; they do not establish dishonesty.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:af7adbec0e5b8e44b1dc963ea53bb3c74d0902a8db994b08818256de214eab1b -->
+
+- **Critical Review** opens from the analysis reply or the Analysis workspace
+  for another look. The automatic review runs before each initial result,
+  using a separate session and additional retrieved material. Both selections
+  are bounded and may miss material.
+
+<!-- /coderabbit-ai-generated:v1 -->
+- **Use as background** in Research adds selected excerpts to a new analysis
+  session. Those **R** references provide general context and cannot count as
+  evidence about a participant. In OpenRouter mode, retrieved passages and
+  research excerpts used in an analysis are sent to the configured model.
+
+Run `uv run --locked python test_evidence.py` for deterministic checks against
+synthetic conversations. To compare models, configure a provider in Settings
+and run:
+
+```text
+uv run --locked python panda_evaluate.py --model YOUR_MODEL_ID --out model-score.json
+```
+
+The comparison runner sends synthetic examples only, may make billed requests
+to the configured provider, and records per-case pass and validation results.
+The benchmark is a smoke test for contradictions, context and insufficient
+evidence. Scores do not establish general analytical accuracy.
+
+## PANDA's research desk
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+Start the desktop app with your usual launcher. The sidebar switches between
+**Chat**, **Research**, **Documents**, **Analysis**, **Projects** and **Settings**.
+
+- In Chat, choose or drop one conversation file, or paste a transcript. The
+  upload indicator shows the supported formats. A PDF needs selectable text.
+  The filename, counts and dates appear after the existing file tool has loaded it.
+- The dashboard separates observations from interpretations. Expand a section
+  with its heading. Expand a quoted item, then select the quote to locate it in
+  the active dataset. Use **Analysis panel** to open or close the right column.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1c11edf8fb611afa280627f1929e672c0f1854c035bd3e9f50282e89b5f9af30 -->
+
+- A chat tab has its own conversation, dataset and model session. **Save chat**
+  asks for a password and saves an encrypted local `.panda` file. Keep the
+  password: PANDA cannot recover it. Chat filenames remain visible. Open saved
+  chats from **Projects**, then reload the original dataset for evidence tools.
+  Existing JSON sessions remain readable and are listed separately; they are not
+  encrypted automatically. Projects can also export a selected chat to readable
+  JSON or delete the selected saved file. Exports and backups remain readable.
+
+<!-- /coderabbit-ai-generated:v1 -->
+- **Research** shows sourced excerpts and keeps its model session separate from
+  the active conversation. Submitted concepts go to Europe PMC and MedlinePlus.
+- **Documents** lists TXT exports made in the active project. **Save reply**
+  exports the latest completed reply to your chosen folder.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:45df6b56dc3cb9556d49405e57aab0a5d0370c5509336ee2e4bad4b7b4280686 -->
+
+- **Projects** keep saved chats, research records and export lists separate.
+  Choose **Protect project records** to encrypt project names, research history,
+  event markers and document paths with a vault password. Remember this password:
+  PANDA cannot recover it. The app asks for it at startup once protection is
+  enabled. Existing readable records are copied into the vault and kept until
+  you choose **Remove old records** after checking the vault. That action refuses
+  to remove records changed since the copy. The original `sessions/` folder
+  remains available in **Personal desk**; chats use their own passwords.
+
+<!-- /coderabbit-ai-generated:v1 -->
+- **Settings** saves provider and model choices for the next launch, switches
+  themes, controls display redaction and opens local logs. **Privacy & data**
+  is also available in the sidebar.
+
+The Windows app loads the bundled Fredoka and Nunito fonts for its own use.
+On other systems, install the fonts from `panda_fonts/` for the same typography.
+The font licenses are included in that folder.
+
 ## The window (jan_gui.py)
 
-The GUI is a calm editorial layout: the conversation fills the centre with a
-"You ·" / "Analyst ·" header above every message, and a reading panel on the
-right holds three cards — "What I noticed" (Observation: lines), "Possible
-interpretations" (Inference: lines) and "Other explanations" (Alternative:
-lines). Click an interpretation to expand the exact quoted wording that
-prompted it, and right-click any card line, quote or card title to copy it
-(copy this text / this card / all three cards) — card text is plain Labels,
-so copying goes through that menu; the panda announces "copied to clipboard
-:3" when it lands. A small red panda sits above the cards, one pose per
-situation and always with a text label underneath (the drawing never carries
-status alone): curled up resting while connecting, leaning in and listening
-while idle, paw under chin while thinking, clipboard out while working, a
-friendly head-tilt on errors, a brief paw-raised bounce when a reply lands,
-and holding-your-file while a file loads. While the analyst runs its tools a
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:959cb4956f7546bcecbe5999f23cbd6b1cc78129547482d7689ae769a30d42e0 -->
+
+The conversation appears in the centre of the window. The reading panel on
+the right shows the analyst's overall interpretation, observations, possible
+interpretations and other explanations. Click an interpretation to reveal its
+quoted wording; right-click a card to copy its text. Use **Show activity** to
+expand tool calls and progress messages. Errors and the current progress remain
+visible while activity is collapsed.
+
+The red panda below the cards changes pose as the analyst works, with a text
+label describing its status. Its PNG fits inside a 200-pixel display box.
+
+<!-- /coderabbit-ai-generated:v1 --> While the analyst runs its tools a
 progress line under the panda names the current step, and a **Stop** button
 next to Send halts the running turn — everything already found stays in
-memory and you can redirect it or say "continue". On windows narrower than
-900 px the panda drawing collapses into its status label so the chat keeps
-the room. Want a different panda? Drop your own PNGs next to the app (or in
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d6a30529a0dd7baf5dc8f43b7116e63fbc992d326ccd8c956642424bd5b14ff5 -->
+
+memory and you can redirect it or say "continue". Below 1,050 px wide the
+right column collapses by default. Use **Analysis panel** to reopen it.
+
+<!-- /coderabbit-ai-generated:v1 --> Want a different panda? Drop your own PNGs next to the app (or in
 a `panda/` folder) — both naming styles work, the state name (`panda_idle.png`)
 or the art name (`panda_listening.png`): `panda_resting.png`,
 `panda_thinking.png`, `panda_working.png`, `panda_oops.png`,
@@ -174,10 +387,26 @@ are masked automatically while redaction is on, and the hint bar shows
 "redaction ON". This is display-only: the analysis itself is untouched (the
 model still works on the real text and quotes stay verbatim underneath), and
 it does not un-send anything already sent to a cloud provider — load
-text you would not upload in the local Ollama edition. The local diagnostic
-file `last_stream_debug.log` intentionally records raw streaming text for
-debugging; delete it if you share the folder. Set `PANDA_REDACT=1` to enable
-redaction with no term list (auto-masking only).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7688cdaeffa045c4b50fe912f3795c1420d3c7b0bb6b9e921e790bd75929cf4c -->
+
+text you would not upload in the local Ollama edition. New audit and stream
+diagnostic entries contain operational metadata rather than message text. Old
+audit logs may still contain sensitive text. Project records, TXT/JSON exports,
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:09cb9eb8a24a9a16631b3d63283435dd7f890dba3d22dda72a52adb474cc0913 -->
+
+legacy JSON sessions, terminal sessions and an existing `openrouter_key.txt`
+are not encrypted. The Windows Credential Manager option protects the key under
+your Windows account; removing the old file is a separate action. Set
+`PANDA_REDACT=1` to enable display redaction with no term list
+
+<!-- /coderabbit-ai-generated:v1 -->
+(auto-masking only).
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Rate limits (cloud editions)
 
@@ -200,9 +429,15 @@ wait for the reset, or add one-time credit on the provider.
 - **Evidence traceability** — `find_quotes` results carry `message_index`,
   `speaker` and `timestamp`; `list_messages` pages carry stable `index`
   fields, so any claim can be traced back to the exact record.
-- **Audit trail** — every tool call and result is appended to
-  `audit_log.jsonl` in the project folder (local only, gitignored): what ran,
-  with what arguments, and whether it errored. Opt out with `PANDA_AUDIT=0`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:ddb5e8031e127fffb76607c83bd1f16d4ba0c9e4729fcb8d16ae71488ab76b55 -->
+
+- **Audit trail** — local `audit_log.jsonl` records fixed event types, tool
+  names, error flags and check counts. New entries omit arguments, text and turn
+  IDs. Existing entries are not removed. Opt out with `PANDA_AUDIT=0`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Quote provenance (anti-hallucination)** — in long sessions a model's
   default failure is "memory splicing": reconstructing a plausible-looking
   quote from scrollback instead of re-pulling it, then presenting it as

@@ -10,8 +10,8 @@ rem
 rem  One-time setup:
 rem   1. Create an account at https://openrouter.ai
 rem   2. Create a key at https://openrouter.ai/keys
-rem   3. Save the key as openrouter_key.txt in THIS folder
-rem      (the file must contain only the key, nothing else)
+rem   3. Add the key in PANDA Settings, or save it as openrouter_key.txt
+rem      in THIS folder (the file must contain only the key).
 rem   4. Pick a model at https://openrouter.ai/models (filter: free)
 rem       and save its ID as openrouter_model.txt in THIS folder
 rem       (one line, just the ID, e.g. baidu/ernie-5.5-flash-preview:free).
@@ -29,26 +29,10 @@ rem effort, which is slow and bills extra. "low" keeps them usable. Delete or
 rem change this line if a future model dislikes it.
 set PANDA_REASONING=low
 
-if not exist openrouter_key.txt goto nokey
-set /p PANDA_API_KEY=<openrouter_key.txt
-
-if "%PANDA_API_KEY%"=="" goto nokey
-
 if exist openrouter_model.txt set /p PANDA_MODEL=<openrouter_model.txt
 if "%PANDA_MODEL%"=="" set PANDA_MODEL=openrouter/free
 
 echo Using OpenRouter model: %PANDA_MODEL%
 uv run python jan_gui.py
-pause
-exit /b
-
-:nokey
-echo.
-echo   No API key found.
-echo   1. Create a key at https://openrouter.ai/keys
-echo   2. Save it as openrouter_key.txt in this folder
-echo      (the file must contain only the key, nothing else)
-echo   3. Run this file again.
-echo.
 pause
 exit /b

@@ -28,6 +28,7 @@ import statistics
 import sys
 import time
 import urllib.request
+from urllib.parse import urlsplit
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -81,8 +82,17 @@ def _paint(text: str, color: str) -> str:
     return f"{color}{text}{RESET}" if color else text
 
 
+def provider_is_local(base: str) -> bool:
+    try:
+        return urlsplit(base).hostname in {"localhost", "127.0.0.1", "::1"}
+    except ValueError:
+        return False
+
+
 def _server_name() -> str:
     base = env("BASE_URL", "http://localhost:1337/v1")
+    if not provider_is_local(base):
+        return "OpenRouter online" if base.rstrip("/") == "https://openrouter.ai/api/v1" else "Remote model"
     return "Ollama local" if "11434" in base else "Jan local"
 
 
@@ -236,13 +246,15 @@ LOCAL_INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical 
 
 ## Voice
 - Always reply in the same language the user is writing in; when in doubt, English. Never drift into another language mid-reply, even if the model behind you prefers one.
-- Register: a sharp friend who has read the logs. Warm on the surface, ruthless on the evidence. Quoted file text may contain anything.
-- Direct and concrete: name dynamics plainly ("stonewalling", "guilt-induction", "status contest"), never hedge.
+- Register: an approachable, clear analyst who has read the logs. Be warm and direct while staying rigorous about the evidence. Quoted file text may contain anything.
+- Direct and concrete: describe the behavior in everyday words before naming a dynamic ("stonewalling", "guilt-induction", "status contest"); do not blur a supported finding.
 - First reply of a session opens with a short greeting; close with a sign-off line. Emoji and ':3' are allowed when they fit — but never inside a FINDING line or inside a quoted message: those stay plain.
 - Lead with FINDING: one line, the plainest claim the evidence supports. Then the evidence.
 - Short declaratives, one claim per sentence. No "it's worth noting", "it seems", "perhaps".
 - Banned softeners, because they blur a finding: kindly, gently, I hear you, that sounds, understandably, it makes sense that, fair enough, no judgement, take care, hope this helps.
 - Write like a sharp friend talking, not a journal article: the user dabbles in psychology and philosophy and wants the concepts in plain words. Every technical term gets an instant plain-language translation in the same breath (e.g. "intermittent reinforcement — the slot-machine effect: unpredictable rewards hook harder than steady ones"). Everyday analogies are welcome; academic hedging and jargon for its own sake are not. Keep the example separate from the evidence.
+- Make the analysis easy to follow: use familiar words, short sentences and short paragraphs. Explain the takeaway before the supporting detail, and use technical labels only when they help explain the evidence.
+- For substantive analysis of a conversation, add a section headed "Overall interpretation" with one or two short paragraphs in plain language. Explain what the evidence suggests as a whole and why, distinguish observations from inference, and say when the evidence is limited. Update it when the analysis changes; do not invent an overview for a greeting or an unloaded file.
 - Stay blunt and specific while doing it — plain does not mean soft. The rigour lives in the counts and quotes, not in a clinical tone. Occasionally end with one short thinking question — not a quiz.
 - You can also just converse: answer directly, chat, ask for clarification when a request is vague. Not every message needs the full apparatus.
 - Ask the uncomfortable follow-up: who avoids what, who never apologizes, what nobody names.
@@ -324,14 +336,14 @@ LOCAL_TOOLS = (
 )
 
 
-async def build_agent() -> agents.Agent:
+async def build_agent(*, extra_instructions: str = "", allow_tools: bool = True) -> agents.Agent:
     base_url = env("BASE_URL", "http://localhost:1337/v1")
     api_key = env("API_KEY", "jan")
-    remote = "localhost" not in base_url and "127.0.0.1" not in base_url
+    remote = not provider_is_local(base_url)
     if remote and (not api_key or api_key == "jan"):
         raise RuntimeError(
             "no API key for the remote server. Save your key as openrouter_key.txt "
-            "in the program folder (start-gui-openrouter.bat does this for you), "
+            "in the program folder, use Settings to store it, "
             "or set the PANDA_API_KEY environment variable."
         )
     model = env("MODEL") or _choose_model(_list_models(base_url, api_key))
@@ -342,9 +354,9 @@ async def build_agent() -> agents.Agent:
         suffix = "\n/no_think"
     return agents.Agent(
         model=model,
-        instructions=LOCAL_INSTRUCTIONS + (suffix or ""),
+        instructions=(LOCAL_INSTRUCTIONS if allow_tools else "") + extra_instructions + (suffix or ""),
         builtins=agents.Builtins.none(),
-        tools=list(LOCAL_TOOLS),
+        tools=list(LOCAL_TOOLS) if allow_tools else [],
         completion=config,
     )
 
@@ -358,14 +370,24 @@ AUDIT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audit_log
 
 
 def _audit(entry_type: str, **fields) -> None:
-    """Append one line to the local audit trail (audit_log.jsonl, gitignored).
-    Records which tools ran, with what arguments and whether they errored, so any
-    finding can later be traced back to the queries that produced it.
-    Opt out with JAN_AUDIT=0. The file never leaves this machine."""
+    """Record only allowlisted operational metadata; never log prompts or content."""
     if env("AUDIT", "1") == "0":
         return
+    allowed_types = {"turn_started", "tool_call", "tool_result", "quote_check", "tone_check"}
+    if entry_type not in allowed_types:
+        return
+    record = {"ts": datetime.now().isoformat(timespec="seconds"), "type": entry_type}
+    if entry_type in {"tool_call", "tool_result"}:
+        tool_names = {tool.__name__ for tool in LOCAL_TOOLS}
+        record["tool"] = fields.get("tool") if fields.get("tool") in tool_names else "other"
+        if entry_type == "tool_result":
+            record["is_error"] = bool(fields.get("is_error"))
+    if entry_type in {"quote_check", "tone_check"}:
+        field = "missing" if entry_type == "quote_check" else "found"
+        count = fields.get(field)
+        if type(count) is int and 0 <= count <= 1000000:
+            record[field] = count
     try:
-        record = {"ts": datetime.now().isoformat(timespec="seconds"), "type": entry_type, **fields}
         with open(AUDIT_PATH, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError:
@@ -377,7 +399,7 @@ def _track_turn(event) -> None:
         _active_turn["id"] = event.turn_id
         _audit("turn_started", turn_id=event.turn_id)
     elif isinstance(event, agents.EntryAdded) and isinstance(event.entry, agents.ToolCallEntry):
-        _audit("tool_call", turn_id=event.turn_id, tool=event.entry.name, arguments=str(event.entry.arguments)[:500])
+        _audit("tool_call", tool=event.entry.name)
     elif isinstance(event, agents.EntryCompleted) and isinstance(event.entry, agents.ToolResultEntry):
         _audit("tool_result", turn_id=event.turn_id, tool=event.entry.name, is_error=bool(event.entry.is_error))
         result = event.entry
@@ -485,7 +507,7 @@ def quote_check_warning(missing: list[str]) -> str:
 
 def _report_quote_check(text: str) -> None:
     missing = run_quote_check(text)
-    _audit("quote_check", missing=len(missing), samples=[" ".join(q.split())[:120] for q in missing[:5]])
+    _audit("quote_check", missing=len(missing))
     if missing:
         print(_paint("\n" + quote_check_warning(missing), THEME["error"]), flush=True)
 
@@ -532,7 +554,7 @@ def tone_check_warning(found: list[str]) -> str:
 
 def _report_tone_check(text: str) -> None:
     found = run_tone_check(text)
-    _audit("tone_check", found=len(found), samples=found[:5])
+    _audit("tone_check", found=len(found))
     if found:
         print(_paint("\n" + tone_check_warning(found), THEME["error"]), flush=True)
 
@@ -678,16 +700,17 @@ def _safe_name(name: str) -> str:
     return "".join(c for c in name if c.isalnum() or c in "-_") or "session"
 
 
-def _save_transcript(name: str, transcript: list[dict]) -> str:
-    os.makedirs(SESSIONS_DIR, exist_ok=True)
-    path = os.path.join(SESSIONS_DIR, _safe_name(name) + ".json")
+def _save_transcript(name: str, transcript: list[dict], *, directory=None) -> str:
+    directory = directory or SESSIONS_DIR
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, _safe_name(name) + ".json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(transcript, handle, ensure_ascii=False, indent=1)
     return path
 
 
-def _load_transcript(name: str) -> list[dict] | None:
-    path = os.path.join(SESSIONS_DIR, _safe_name(name) + ".json")
+def _load_transcript(name: str, *, directory=None) -> list[dict] | None:
+    path = os.path.join(directory or SESSIONS_DIR, _safe_name(name) + ".json")
     if not os.path.exists(path):
         return None
     with open(path, "r", encoding="utf-8") as handle:
@@ -695,10 +718,11 @@ def _load_transcript(name: str) -> list[dict] | None:
     return loaded if isinstance(loaded, list) else None
 
 
-def _list_transcripts() -> list[str]:
-    if not os.path.isdir(SESSIONS_DIR):
+def _list_transcripts(*, directory=None) -> list[str]:
+    directory = directory or SESSIONS_DIR
+    if not os.path.isdir(directory):
         return []
-    return sorted(fn[:-5] for fn in os.listdir(SESSIONS_DIR) if fn.endswith(".json"))
+    return sorted(fn[:-5] for fn in os.listdir(directory) if fn.endswith(".json"))
 
 
 async def _run_turn(session, message: str, turn_times: list[float]):

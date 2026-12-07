@@ -5,5 +5,8 @@ description = "Unflinching conversation analyst over Google Drive or local files
 requires-python = ">=3.12,<3.15"
 dependencies = [
     "mistralai-agents>=1.1.2,<1.2",
+    "cryptography>=45,<51",
     "pypdf>=7.2.0",
+    "tkinterdnd2>=0.4.3,<0.5",
+    "keyring>=25.6,<26 ; sys_platform == 'win32'",
 ]

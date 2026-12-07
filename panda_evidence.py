@@ -185,6 +185,92 @@ def literal_measurements(rows, question):
     return stats
 
 
+def nlp_measurements(pairs, parse):
+    """Deterministic, offline NLP statistics over the WHOLE conversation.
+
+    A multi-megabyte export cannot fit in any model context, and sampled
+    utterances cannot represent it. These aggregates can: they are computed
+    locally over every eligible message, so the packet carries whole-corpus
+    signal while staying bounded — the "read long files" answer: compute,
+    don't stuff. Extreme messages are cited by source row number (the same
+    numbering the Thread Explorer and M-ids use) so a human can open them.
+    Missing optional engines are skipped; a broken one never fails the packet.
+    """
+    stats: list[str] = []
+    usable = [(i, row) for i, row in pairs if speaker_known(row) and not is_incomplete(row)]
+    if not usable:
+        return stats
+
+    def stamp(row):
+        return timestamp(row.get("timestamp_iso") or row.get("timestamp"), parse)
+
+    try:
+        import panda_nlp
+    except (ImportError, RuntimeError):
+        panda_nlp = None
+    if panda_nlp is not None:
+        try:
+            scores = panda_nlp.compound_scores([row["text"] for _, row in usable])
+            per_speaker: dict[str, list[float]] = {}
+            for (_, row), score in zip(usable, scores):
+                per_speaker.setdefault(row["speaker"], []).append(score)
+            for name, values in sorted(per_speaker.items(), key=lambda item: -len(item[1]))[:6]:
+                mean = sum(values) / len(values)
+                positives = sum(1 for value in values if value >= panda_nlp.POSITIVE_BAND)
+                negatives = sum(1 for value in values if value <= panda_nlp.NEGATIVE_BAND)
+                stats.append(f"VADER sentiment over all messages (computed): {name}: mean compound {mean:+.3f} "
+                             f"across {len(values)} messages; {positives} at/above +0.05, {negatives} at/below -0.05.")
+            month_values: dict[str, list[float]] = {}
+            for (_, row), score in zip(usable, scores):
+                ts = stamp(row)
+                if ts is not None:
+                    month_values.setdefault(ts.strftime("%Y-%m"), []).append(score)
+            if len(month_values) >= 2:
+                months = sorted(month_values)
+                means = {month: sum(values) / len(values) for month, values in month_values.items()}
+                stats.append("VADER monthly mean compound scores (computed): "
+                             + "; ".join(f"{month} {means[month]:+.3f} (n={len(month_values[month])})"
+                                         for month in months[-12:]) + ".")
+                change, first, second = max((abs(means[b] - means[a]), a, b) for a, b in zip(months, months[1:]))
+                stats.append(f"Largest month-over-month mood swing (computed): {first} {means[first]:+.3f} to "
+                             f"{second} {means[second]:+.3f} (change {means[second] - means[first]:+.3f}).")
+            order = sorted(range(len(usable)), key=lambda k: scores[k])
+            for label, picks in (("most negative", order[:3]), ("most positive", list(reversed(order[-3:])))):
+                parts = []
+                for k in picks:
+                    i, row = usable[k]
+                    ts = stamp(row)
+                    parts.append(f"source row {i + 1} ({row['speaker']}, "
+                                 f"{ts.strftime('%Y-%m-%d') if ts else 'date unavailable'}, compound {scores[k]:+.2f})")
+                stats.append(f"VADER {label} messages (computed; open these rows in the Thread Explorer): "
+                             + "; ".join(parts) + ".")
+            texts_by_speaker: dict[str, list[str]] = {}
+            for _, row in usable:
+                texts_by_speaker.setdefault(row["speaker"], []).append(row["text"])
+            for name, texts in sorted(texts_by_speaker.items(), key=lambda item: -sum(len(t.split()) for t in item[1]))[:6]:
+                measured = panda_nlp.readability_scores(texts)
+                if measured.get("words"):
+                    stats.append(f"Readability (textstat, computed): {name}: Flesch Reading Ease "
+                                 f"{measured['flesch_reading_ease']}, Flesch-Kincaid grade "
+                                 f"{measured['flesch_kincaid_grade']}, {measured['polysyllables_per_1000_words']} "
+                                 "polysyllables per 1000 words (normed on prose — compare speakers, not school grades).")
+        except Exception:
+            pass  # optional engine failure must never break the packet
+    try:
+        import panda_forensics
+        hits = panda_forensics.marker_hits(
+            [{"speaker": row["speaker"], "text": row["text"]} for _, row in usable])
+        for name, rates in list(hits["per_speaker_per_1000_words"].items())[:6]:
+            top = sorted(rates.items(), key=lambda item: -item[1])[:4]
+            stats.append(f"Statement markers per 1000 words (computed): {name}: "
+                         + ", ".join(f"{criterion} {rate:.2f}" for criterion, rate in top) + ".")
+        stats.append("Statement-marker rates map narrative structure, not intent or honesty "
+                     "(CBCA ~70% meta-analytic accuracy; not a deception test).")
+    except Exception:
+        pass
+    return stats
+
+
 def build_packet(dataset_id, record, parse, question, *, mode="analysis", events=(),
                  research=(), prior=None, report=None, sentence_level=False, file_scope=None, avoid=frozenset()):
     if mode not in MODES:
@@ -209,8 +295,10 @@ def build_packet(dataset_id, record, parse, question, *, mode="analysis", events
         dates = _dated_indexes((rows[i] for i in indexes), parse)
         chronology = {f"M{i + 1}": dates[k] for k, i in enumerate(indexes)}
     usable = bool(entries)
+    pairs = [(i, rows[i]) for i in eligible] if eligible is not None else list(enumerate(rows))
     entries += [{"id": f"S{i}", "kind": "statistic", "text": value}
-                for i, value in enumerate(_measurements(report, question) + literal_measurements(measured_rows, question), 1)]
+                for i, value in enumerate(_measurements(report, question) + literal_measurements(measured_rows, question)
+                                            + nlp_measurements(pairs, parse), 1)]
     if mode == "research":
         entries += [{"id": f"R{i}", "kind": "research", "title": source["title"], "url": source["url"],
                      "publisher": source["publisher"], "excerpt": source["excerpt"][:2200]}

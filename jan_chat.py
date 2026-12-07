@@ -336,6 +336,8 @@ LOCAL_TOOLS = (
     main.sentiment_timeline,
     main.linguistic_profile,
     main.emotion_categories,
+    main.stylometry,
+    main.regex_scan,
 )
 
 
@@ -658,6 +660,7 @@ _TOOL_NAMES = (
     "dataset_stats", "count_terms", "find_quotes", "list_messages", "activity_timeline",
     "linguistic_markers", "numeric_column_stats", "crosstab", "save_note",
     "sentiment_timeline", "linguistic_profile", "emotion_categories",
+    "stylometry", "regex_scan",
     "search_knowledge_base", "search_local_files",
 )
 _TOOL_JSON_RE = re.compile(

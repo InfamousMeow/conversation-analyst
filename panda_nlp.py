@@ -17,6 +17,9 @@ and Empath does a research-grade version of it for free.
 
 from __future__ import annotations
 
+import os
+import re
+
 VADER_INSTALL_HINT = "VADER is missing: run `uv sync` in the program folder (it installs with the program)."
 SPACY_MODEL_HINT = "The spaCy English model is not downloaded yet. Run this once in the program folder: uv run python -m spacy download en_core_web_sm"
 EMPATH_INSTALL_HINT = "Empath is missing: run `uv sync` in the program folder (it installs with the program)."
@@ -191,3 +194,134 @@ def category_counts(texts: list[str], categories: list[str] | None = None) -> di
             if count:
                 totals[category] = totals.get(category, 0.0) + count
     return totals
+
+
+# ---------------------------------------------------------------------------
+# Stylometry — who writes like what (pure Python, no dependencies)
+# ---------------------------------------------------------------------------
+
+import math
+from collections import Counter
+
+# Classic closed-class function words: the standard stylometric fingerprint
+# (content words carry topic, function words carry the hand behind the typing).
+FUNCTION_WORDS = (
+    "i", "me", "my", "mine", "myself", "we", "us", "our", "ours", "you", "your",
+    "yours", "he", "him", "his", "she", "her", "hers", "it", "its", "they", "them",
+    "their", "theirs", "this", "that", "these", "those", "am", "is", "are", "was",
+    "were", "be", "been", "being", "have", "has", "had", "do", "does", "did",
+    "will", "would", "shall", "should", "can", "could", "may", "might", "must",
+    "just", "really", "very", "too", "also", "so", "not", "no", "never", "always",
+    "but", "and", "or", "because", "if", "then", "than", "when", "while", "ok",
+    "yeah", "haha", "lol", "u", "ur", "im", "dont", "cant", "wont", "id", "ive",
+)
+
+_EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
+_WORD_RE = re.compile(r"[a-z']+")
+_SENTENCE_SPLIT_RE = re.compile(r"[.!?]+\s|[.!?]+$")
+
+
+def _stylometric_features(texts: list[str]) -> dict:
+    """Per-text-batch stylometric profile (pure Python)."""
+    words: list[str] = []
+    sentences: list[int] = []
+    counts = {"exclaims": 0, "questions": 0, "ellipsis": 0, "allcaps_words": 0, "emojis": 0}
+    for text in texts:
+        lowered = text.lower()
+        words.extend(_WORD_RE.findall(lowered))
+        parts = [p for p in _SENTENCE_SPLIT_RE.split(text) if p.strip()]
+        sentences.extend(max(1, len(_WORD_RE.findall(p))) for p in parts)
+        counts["exclaims"] += text.count("!")
+        counts["questions"] += text.count("?")
+        counts["ellipsis"] += len(re.findall(r"\.{3}|…", text))
+        counts["allcaps_words"] += sum(1 for w in re.findall(r"\b[A-Z]{2,}\b", text))
+        counts["emojis"] += len(_EMOJI_RE.findall(text))
+    total = len(words)
+    freq = Counter(words)
+    hapax = sum(1 for count in freq.values() if count == 1)
+    if total and sentences:
+        avg_sentence = total / len(sentences)
+        mean = avg_sentence
+        variance = sum((s - mean) ** 2 for s in sentences) / len(sentences)
+    else:
+        avg_sentence, variance = 0.0, 0.0
+    return {
+        "messages": len(texts),
+        "words": total,
+        "vocabulary": len(freq),
+        "ttr": round(len(freq) / total, 4) if total else 0.0,
+        "root_ttr": round(len(freq) / math.sqrt(total), 4) if total else 0.0,
+        "hapax_ratio": round(hapax / len(freq), 4) if freq else 0.0,
+        "avg_word_length": round(sum(len(w) for w in words) / total, 3) if total else 0.0,
+        "avg_sentence_words": round(avg_sentence, 2),
+        "sentence_length_stddev": round(math.sqrt(variance), 2),
+        "exclaims_per_1000": round(counts["exclaims"] * 1000 / total, 2) if total else 0.0,
+        "questions_per_1000": round(counts["questions"] * 1000 / total, 2) if total else 0.0,
+        "ellipsis_per_1000": round(counts["ellipsis"] * 1000 / total, 2) if total else 0.0,
+        "allcaps_per_1000": round(counts["allcaps_words"] * 1000 / total, 2) if total else 0.0,
+        "emojis_per_1000": round(counts["emojis"] * 1000 / total, 2) if total else 0.0,
+        "_freq": freq,
+    }
+
+
+def stylometry_profiles(per_speaker_texts: dict[str, list[str]], fingerprint_size: int = 150) -> dict:
+    """Per-speaker stylometry plus Burrows's Delta between every speaker pair.
+
+    Burrows's Delta (2002): the classic authorship-distance measure. Take the
+    corpus's most frequent words (topic-neutral, so mostly function words),
+    z-score each speaker's relative frequency against the corpus, and average
+    the absolute differences per pair. 0 = identical hands; lower = more
+    similar. Deterministic, offline, no model.
+    """
+    profiles: dict[str, dict] = {}
+    for who, texts in per_speaker_texts.items():
+        profile = _stylometric_features(texts)
+        profile["distinctive_function_words"] = {}
+        profiles[who] = profile
+
+    # Corpus fingerprint: the most frequent words across everyone.
+    corpus_freq: Counter = Counter()
+    for profile in profiles.values():
+        corpus_freq.update(profile.pop("_freq"))
+    fingerprint = [word for word, _ in corpus_freq.most_common(fingerprint_size) if len(corpus_freq) >= 1]
+
+    # Relative frequencies per speaker over the fingerprint.
+    rel: dict[str, dict[str, float]] = {}
+    for who, profile in profiles.items():
+        freq: Counter = Counter()
+        for text in per_speaker_texts[who]:
+            freq.update(_WORD_RE.findall(text.lower()))
+        total = sum(freq.values()) or 1
+        rel[who] = {word: freq.get(word, 0) / total for word in fingerprint}
+
+    # z-scores against the across-speaker mean/std per feature.
+    z: dict[str, dict[str, float]] = {}
+    for who in profiles:
+        z[who] = {}
+        for word in fingerprint:
+            values = [rel[w][word] for w in profiles]
+            mean = sum(values) / len(values)
+            std = math.sqrt(sum((v - mean) ** 2 for v in values) / len(values)) or 1e-12
+            z[who][word] = (rel[who][word] - mean) / std
+
+    # Distinctive function words per speaker: highest |z| among function words.
+    for who in profiles:
+        distinctive = sorted(
+            ((word, round(z[who][word], 2)) for word in fingerprint if word in FUNCTION_WORDS),
+            key=lambda item: -abs(item[1]),
+        )[:8]
+        profile = profiles[who]
+        profile["distinctive_function_words"] = dict(distinctive)
+
+    # Pairwise Burrows's Delta.
+    delta: dict[str, dict[str, float]] = {}
+    names = sorted(profiles)
+    for a in names:
+        delta[a] = {}
+        for b in names:
+            if a == b:
+                continue
+            delta[a][b] = round(sum(abs(z[a][word] - z[b][word]) for word in fingerprint) / len(fingerprint), 4)
+    for profile in profiles.values():
+        profile.pop("_freq", None)
+    return {"profiles": profiles, "burrows_delta": delta, "fingerprint_size": len(fingerprint)}

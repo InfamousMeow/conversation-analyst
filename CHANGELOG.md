@@ -4,6 +4,37 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-07 — the verified-analysis packet finally knows about feelings (long-file support)
+
+- **The gap:** with a conversation loaded, every chat question runs through the
+  evidence-linked analysis pipeline, whose agent sees only the packet — a
+  bounded sample of messages plus volume/timing statistics, with tool calls
+  switched off by design so every finding is verifiable. On multi-megabyte
+  exports (the Instagram `message_N.html` files) that meant questions like
+  "sentiment timeline per speaker per week" correctly answered *"the packet
+  contains no sentiment scores"* — technically honest, completely useless.
+- **Fix:** the packet now carries **whole-corpus computed NLP statistics**, so
+  the answer to very long files is *compute locally, don't stuff*: VADER
+  per-speaker sentiment means with positive/negative band counts, monthly mean
+  compound scores (last twelve months), the largest month-over-month mood
+  swing, the most negative and most positive messages (with dates, compound
+  scores and source row numbers matching the Thread Explorer numbering),
+  textstat readability per speaker, and forensic statement-marker rates per
+  speaker with the not-a-deception-test frame attached. Every line is
+  deterministic, computed over **all** eligible messages — no sampling, no
+  context limit — and the validator accepts them as observable findings,
+  so PANDA can now anchor measured mood claims on real computation instead of
+  refusing, or worse, guessing. Missing or broken optional engines are skipped;
+  the packet stays valid.
+- **Built for the model you actually run:** the validator no longer rejects a
+  whole analysis over prose quirks. Interpretation fields now have stray
+  digits, quotes and brackets stripped and over-long text trimmed instead of
+  failing validation (counts-as-words and personal-label rules still stand),
+  the workflow requests a corrected draft up to three times, and if every
+  draft is still rejected the chat falls back to normal tool-mode analysis
+  instead of dead-ending with an error — the rejection is also recorded in the
+  audit trail (`evidence_rejected`).
+
 ## 2026-12-07 — the tamper-evident audit trail, forensic statement markers, readability
 
 - **Computational audit trail (hash chain).** `audit_log.jsonl` is no longer an

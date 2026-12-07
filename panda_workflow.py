@@ -74,16 +74,23 @@ async def run_analysis(plan: AnalysisPlan, record, parse, *, events, measure, ca
                 "question": plan.question, "file_scope": scope, "sentence_level": True}
     progress("Drafting findings from the retrieved sources…")
     message = evidence.prompt(plan.question, packet)
-    text = await ask("draft", message)
-    try:
-        result = evidence.validate(text, packet)
-    except evidence.Rejected as error:
-        progress("The draft format was invalid. Asking the model to fix it…")
-        repair = (message + "\n\nYour draft failed validation: " + str(error)
-                  + "\nReturn a corrected JSON object. Keep file names, dates, numbers, quotes and citation IDs "
-                    "out of prose fields. Use support and challenges arrays for evidence IDs. "
-                    'If the sources do not support a finding, use status "insufficient".')
-        result = evidence.validate(await ask("draft", repair), packet)
+    repair = ""
+    attempts = 0
+    while True:
+        try:
+            result = evidence.validate(await ask("draft", repair or message), packet)
+            break
+        except evidence.Rejected as error:
+            attempts += 1
+            if attempts >= 3:
+                raise
+            progress("The draft format was invalid. Asking the model to fix it…")
+            repair = (message + "\n\nYour draft failed validation: " + str(error)
+                      + "\nReturn a corrected JSON object. Keep file names, dates, numbers, quotes and citation IDs "
+                        "out of prose fields. Use support and challenges arrays for evidence IDs. "
+                        "Every interpretation, alternative, missing and distinguish field must be one or two "
+                        "short sentences, never empty, with no digits or quotation marks. "
+                        'If the sources do not support a finding, use status "insufficient".')
     if result["findings"]:
         checkpoint()
         progress("Retrieving competing passages for a separate review…")

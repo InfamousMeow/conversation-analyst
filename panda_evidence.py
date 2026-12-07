@@ -377,12 +377,21 @@ Packet (bounded selection, no guarantee of whole-file coverage): {json.dumps(lis
 
 
 def _words(value):
-    if not isinstance(value, str) or not value.strip() or len(value) > 450:
+    if not isinstance(value, str) or not value.strip():
         raise Rejected("Explanations must be short, nonempty text.")
-    # Model prose is reserved for interpretation. The application renders evidence, quotes and figures.
-    if any(c.isnumeric() or c in '"“”`<>' for c in value) or "[" in value or "]" in value:
-        raise Rejected("Quotes, figures and citations must come from the evidence renderer.")
+    # Model prose is reserved for interpretation. The application renders evidence, quotes and
+    # figures, so stray formatting characters are stripped rather than rejecting a whole
+    # analysis: a trimmed interpretation loses nothing the renderer does not already show.
+    value = "".join(character for character in value
+                    if not character.isnumeric() and character not in '"“”`<>[]')
     value = " ".join(value.split())
+    if not value:
+        raise Rejected("Explanations must be short, nonempty text.")
+    if len(value) > 450:
+        cut = value[:447]
+        if " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        value = cut.rstrip(",.;:—-") + "…"
     if re.search(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
                  r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|"
                  r"sixty|seventy|eighty|ninety|dozen|hundred|thousand|million)s? "

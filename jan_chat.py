@@ -470,6 +470,7 @@ def _audit(entry_type: str, **fields) -> None:
         "turn_started", "tool_call", "tool_result", "quote_check", "tone_check",
         "turn_completed", "turn_failed", "turn_stopped",
         "session_new", "session_saved", "session_loaded", "startup", "audit_verified",
+        "evidence_rejected",
     }
     if entry_type not in allowed_types:
         return
@@ -495,7 +496,7 @@ def _audit(entry_type: str, **fields) -> None:
         elapsed = fields.get("elapsed_seconds")
         if type(elapsed) is int and 0 <= elapsed <= 10**6:
             record["elapsed_seconds"] = elapsed
-    if entry_type == "turn_failed":
+    if entry_type in {"turn_failed", "evidence_rejected"}:
         code = fields.get("code")
         if isinstance(code, str):
             record["code"] = code[:40]

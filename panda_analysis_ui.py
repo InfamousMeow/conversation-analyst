@@ -488,11 +488,13 @@ class EvidenceWorkspace:
             jan_chat._track_turn(event)
 
     async def _evidence_turn(self, question, mode="analysis", **options):
+        """Return False only when the pipeline rejected every draft, so the
+        caller can fall back to normal tool-mode analysis."""
         record = self._active_record()
         if record is None:
             self.q.put(("chat", "system", "Load the original dataset before generating evidence-linked findings."))
             self.q.put(("state", "idle"))
-            return
+            return True
         self._evidence_busy = True
         self.q.put(("chat", "user", question if mode != "review" else "Critical Review: " + question))
         origin = (self.session.id, id(record))
@@ -540,17 +542,27 @@ class EvidenceWorkspace:
             self.q.put(("evidence_reply", result))
             if result["findings"]:
                 self.q.put(("panda", "happy"))
+            return True
         except workflow.WorkflowStopped:
             if not self._stop_requested:
                 self.q.put(("chat", "system", "The source changed. No findings were published."))
+            return True
         except workflow.ModelUnavailable as error:
             self.q.put(("chat", "error", str(error)))
+            return True
         except panda_batch.ScopeError as error:
             self.q.put(("chat", "system", str(error)))
+            return True
         except evidence.Rejected as error:
-            self.q.put(("chat", "error", f"The model did not return findings PANDA could verify. {error}"))
+            jan_chat._audit("evidence_rejected", message=str(error))
+            self.q.put(("chat", "system",
+                        f"The verified analysis could not accept a draft ({error}). "
+                        "Falling back to tool-mode analysis — findings will appear in chat, "
+                        "not the Analysis panel."))
+            return False
         except Exception as error:
             self.q.put(("chat", "error", f"Evidence pass could not complete: {error}"))
+            return True
         finally:
             if self._stop_requested:
                 self._stop_requested = False

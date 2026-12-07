@@ -73,6 +73,7 @@ async def run() -> None:
         "load_conversation_text", "load_conversation_path", "count_terms",
         "find_quotes", "list_messages", "activity_timeline", "linguistic_markers",
         "flag_anomalies", "sentiment_timeline", "linguistic_profile", "emotion_categories",
+        "stylometry", "regex_scan",
     }
     names = {tool.__name__ for tool in jan_chat.LOCAL_TOOLS}
     assert names == expected, names

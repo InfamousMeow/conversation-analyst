@@ -552,6 +552,49 @@ async def run() -> None:
     finally:
         panda_nlp.spacy_model = original
 
+    # ---- Stylometry, regex_scan ----
+    # STYLE_TXT: two fictional speakers with deliberately different hands —
+    # Winslow types calm full sentences with ellipses; Marchall types short,
+    # loud, ALL-CAPS bursts with emojis and chat-slang function words.
+    STYLE_TXT = """[2026-04-01 10:00] Winslow: I suppose we could talk about it tomorrow... if you want.
+[2026-04-01 10:01] Marchall: NO WAY!! we talk NOW
+[2026-04-01 10:02] Winslow: There is no hurry, really... it keeps, I think.
+[2026-04-01 10:03] Marchall: LOL whatever... im so bored 🙄🙄
+[2026-04-01 10:05] Winslow: You always say that, and yet here we are again.
+[2026-04-01 10:06] Marchall: YEAH YEAH 😂 classic you
+[2026-04-02 09:00] Winslow: I would rather not argue about the same thing again...
+[2026-04-02 09:02] Marchall: HAHA you cant help yourself!!
+"""
+    style_load = await main.load_conversation_file(
+        file_id="f12", title="style-chat.txt", content_b64=base64.b64encode(STYLE_TXT.encode()).decode(), mime_type="text/plain"
+    )
+    style = await main.stylometry(dataset_id=style_load["dataset_id"])
+    assert style["fingerprint_size"] > 0 and style["messages_analysed"] == 8, style
+    winslow, marchall = style["profiles"]["Winslow"], style["profiles"]["Marchall"]
+    assert marchall["emojis_per_1000"] > winslow["emojis_per_1000"], (marchall, winslow)
+    assert marchall["allcaps_per_1000"] > winslow["allcaps_per_1000"], (marchall, winslow)
+    assert winslow["ellipsis_per_1000"] > marchall["ellipsis_per_1000"], (winslow, marchall)
+    assert winslow["avg_sentence_words"] > marchall["avg_sentence_words"], (winslow, marchall)
+    assert winslow["distinctive_function_words"], winslow
+    delta = style["burrows_delta"]
+    assert delta["Marchall"]["Winslow"] == delta["Winslow"]["Marchall"] > 0, delta
+    # Determinism: same corpus, same fingerprint, same distance.
+    again_style = await main.stylometry(dataset_id=style_load["dataset_id"])
+    assert again_style["burrows_delta"]["Marchall"]["Winslow"] == delta["Marchall"]["Winslow"]
+
+    scanned = await main.regex_scan(dataset_id=style_load["dataset_id"], pattern=r"\b[A-Z]{2,}\b")
+    assert scanned["total_matches"] >= 5 and scanned["per_speaker"]["Marchall"] > scanned["per_speaker"].get("Winslow", 0), scanned
+    assert scanned["examples"] and scanned["examples"][0]["message_index"] >= 0, scanned["examples"]
+    emoji_scan = await main.regex_scan(dataset_id=style_load["dataset_id"], pattern="\U0001F600-\U0001F64F", speaker="Marchall")
+    assert emoji_scan["messages_scanned"] == 4, emoji_scan
+    filtered = await main.regex_scan(dataset_id=style_load["dataset_id"], pattern=r"\bwe\b", from_date="2026-04-02")
+    assert filtered["messages_scanned"] == 2, filtered
+    try:
+        await main.regex_scan(dataset_id=style_load["dataset_id"], pattern="[unclosed")
+        raise AssertionError("expected ToolError for invalid regex")
+    except Exception as error:
+        assert "Invalid regular expression" in str(error), error
+
     print("All tool tests passed.")
 
 

@@ -4,6 +4,29 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-07 — stylometry and regex: writing-hand fingerprints and structural pattern scans
+
+- **`stylometry`** — per-speaker writing-hand fingerprint (computed, offline, pure
+  Python, no new dependencies): vocabulary richness (TTR, root TTR, hapax ratio),
+  average word/sentence length, sentence-length variance, punctuation habits per
+  1000 words (exclaims, questions, ellipses, ALL-CAPS, emojis), each speaker's
+  most distinctive function words (z-scored), and **Burrows's Delta** — the
+  classic authorship-distance measure — between every speaker pair (lower = more
+  similar hands). Built for questions like "do these read like the same person"
+  and "where does the register change". Delta is a distance, not a verdict: the
+  skills doc instructs 'similar hands', never 'same author'.
+- **`regex_scan`** — Python regular-expression scan over messages: total hits,
+  per-speaker counts, example messages with traceable indexes; speaker and date
+  filters; invalid patterns fail with a clear message. Covers everything the
+  word counters cannot express: ALL-CAPS runs, "sooooo" stretching, links,
+  phone numbers, timestamps.
+- Local toolset is now 13 tools; instructions and skills.md updated.
+- Tests: two deliberately different fictional hands (Winslow/Marchall) with
+  asserted habit separations, Delta symmetry and determinism; regex per-speaker
+  and date-filter assertions; invalid-regex error.
+- (Prosodic analysis via Praat/Parselmouth was evaluated and **deliberately not
+  shipped** at the owner's request: it applies to audio files, not text exports.)
+
 ## 2026-12-07 — measured-signal NLP: VADER mood curves, spaCy register, Empath categories (the free LIWC-style set)
 
 - **Three new deterministic tools, all fully offline, all computed — never model-guessed:**

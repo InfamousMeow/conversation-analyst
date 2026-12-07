@@ -106,3 +106,14 @@ Measurement:
   ("does the affection language die off after March"); always name the
   category, the rate, and the quote behind the shift. It counts words, not
   feelings — pair every category claim with a verbatim quote.
+- stylometry — writing-hand fingerprints per speaker (vocabulary richness,
+  punctuation habits, distinctive function words) and Burrows's Delta
+  authorship distance between speakers. Use for "do these read like the
+  same person", register-shift questions, and any claim about a voice
+  change over time. Delta is a distance, not a verdict: report it with the
+  concrete habits that drive it, and never claim identity or forgery from
+  it — say 'similar hands', not 'same author'.
+- regex_scan — structural patterns the word counters cannot express:
+  ALL-CAPS runs, repeated characters ("sooooo"), links, phone numbers,
+  time patterns, verbatim repeated phrases. Give it a real regex; report
+  hits with message indexes so quotes can be re-pulled beside them.

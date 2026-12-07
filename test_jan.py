@@ -107,6 +107,17 @@ async def run() -> None:
             # records counts every line (legacy included); legacy counts pre-chain ones.
             assert verdict["ok"] and verdict["records"] == 2 and verdict["legacy"] == 1, verdict
 
+        # The evidence pipeline's rejections are auditable (metadata only):
+        with tempfile.TemporaryDirectory() as folder:
+            jan_chat.AUDIT_PATH = os.path.join(folder, "audit.jsonl")
+            jan_chat._audit("evidence_rejected", message="Explanations must be short, nonempty text.")
+            with open(jan_chat.AUDIT_PATH, encoding="utf-8") as handle:
+                rec = _json.loads(handle.read().strip())
+            assert rec["type"] == "evidence_rejected"
+            assert rec["message"] == "Explanations must be short, nonempty text.", rec
+            verdict = jan_chat.verify_audit_log(jan_chat.AUDIT_PATH)
+            assert verdict["ok"], verdict
+
         # JAN_AUDIT=0 (or PANDA_AUDIT=0) switches the recorder off entirely.
         with tempfile.TemporaryDirectory() as folder:
             jan_chat.AUDIT_PATH = os.path.join(folder, "audit.jsonl")

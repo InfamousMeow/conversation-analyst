@@ -1968,8 +1968,13 @@ class AnalystApp(Workspace):
                 finally:
                     self.q.put(("state", "idle"))
                 return
-            await self._evidence_turn(message)
-            return
+            if await self._evidence_turn(message):
+                return
+            # The verified pipeline rejected every draft. Fall through to the
+            # normal tool loop so the question still gets an evidenced answer.
+            record_user = False  # the question was already echoed by _evidence_turn
+            self._begin_turn()  # _evidence_turn's cleanup set the state idle
+            jan_chat.remember_quote_source(message)
         self._normal_turn_loaded = False
         if record_user:
             self.q.put(("chat", "user", message))

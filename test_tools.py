@@ -719,6 +719,62 @@ async def run() -> None:
         else:
             sys.modules["panda_nlp"] = saved_nlp
 
+    # ---- validator hardening + three-draft repair loop ----
+    # DaisyRose occasionally breaks the prose contract (stray digits, quotes,
+    # 450-character essays, empty fields). The validator now sanitises prose
+    # instead of rejecting the whole analysis, and the workflow requests a
+    # corrected draft up to three times before it gives up, so a quirky model
+    # cannot dead-end the pipeline; and if it still does, the GUI falls back
+    # to tool-mode analysis instead of swallowing the question.
+    import panda_analysis as metrics
+    import panda_workflow as workflow
+
+    assert evidence._words('He said "stop" 3 times, ok??') == "He said stop times, ok??"
+    assert "[" not in evidence._words("see [this] <link> `code`")
+    long_prose = evidence._words("word " * 200)
+    assert len(long_prose) <= 450 and long_prose.endswith("…"), long_prose
+    for bad in ("", "   ", "123", "he is definitely lying", "twenty messages"):
+        try:
+            evidence._words(bad)
+            raise AssertionError("expected Rejected for %r" % bad)
+        except evidence.Rejected:
+            pass
+
+    valid_draft = json.dumps({"status": "ok", "findings": [{
+        "classification": "observable", "support": [vader[0]], "challenges": [], "background": [],
+        "interpretation": "", "alternative": "", "missing": "", "distinguish": "",
+        "confidence": "tentative", "category": "", "earlier": "", "later": ""}]})
+    valid_review = json.dumps({"decisions": [{
+        "finding": 1, "verdict": "accept", "support": [vader[0]], "challenges": [],
+        "scope_ok": True, "alternatives_considered": True, "missing_context_acknowledged": True}]})
+    calls = {"draft": 0, "review": 0}
+
+    async def flaky_model(role, message):
+        calls[role] += 1
+        if role == "draft" and calls["draft"] <= 2:
+            return "I analysed the conversation and here is what I think..."  # prose, not JSON
+        return valid_draft if role == "draft" else valid_review
+
+    plan = workflow.AnalysisPlan("pkt1", "sentiment timeline per speaker per week")
+    result = await workflow.run_analysis(
+        plan, record, main._parse_ts, events=lambda: (),
+        measure=lambda rec, notes: metrics.analyse(rec, main._parse_ts, list(notes)),
+        call_model=flaky_model, progress=lambda text: None, stopped=lambda: False)
+    assert calls["draft"] == 3, calls  # two prose drafts, then the loop repairs
+    assert calls["review"] == 1 and len(result["findings"]) == 1, (calls, result)
+
+    async def stubborn_model(role, message):
+        return "still not json"
+
+    try:
+        await workflow.run_analysis(
+            plan, record, main._parse_ts, events=lambda: (),
+            measure=lambda rec, notes: metrics.analyse(rec, main._parse_ts, list(notes)),
+            call_model=stubborn_model, progress=lambda text: None, stopped=lambda: False)
+        raise AssertionError("expected Rejected after three failed drafts")
+    except evidence.Rejected:
+        pass
+
     print("All tool tests passed.")
 
 

@@ -333,6 +333,9 @@ LOCAL_TOOLS = (
     main.activity_timeline,
     main.linguistic_markers,
     main.flag_anomalies,
+    main.sentiment_timeline,
+    main.linguistic_profile,
+    main.emotion_categories,
 )
 
 
@@ -654,6 +657,7 @@ _TOOL_NAMES = (
     "load_conversation_file", "load_conversation_text", "load_conversation_path",
     "dataset_stats", "count_terms", "find_quotes", "list_messages", "activity_timeline",
     "linguistic_markers", "numeric_column_stats", "crosstab", "save_note",
+    "sentiment_timeline", "linguistic_profile", "emotion_categories",
     "search_knowledge_base", "search_local_files",
 )
 _TOOL_JSON_RE = re.compile(

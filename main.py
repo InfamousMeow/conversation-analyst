@@ -1147,6 +1147,156 @@ async def linguistic_markers(ctx: agents.ToolCallbackContext, /, dataset_id: str
 
 
 @agents.tool(model_access="direct")
+async def sentiment_timeline(
+    ctx: agents.ToolCallbackContext,
+    /,
+    dataset_id: str,
+    from_date: Annotated[str | None, Field(description="Only score messages on/after this date, YYYY-MM-DD.")] = None,
+    to_date: Annotated[str | None, Field(description="Only score messages on/before this date, YYYY-MM-DD.")] = None,
+) -> dict:
+    """VADER sentiment per message (computed, not guessed): per-speaker and per-day mood curves, most positive/negative messages."""
+    record = _get(ctx.session.id, dataset_id)
+    if record["messages"] is None:
+        raise agents.ToolError("sentiment_timeline works on conversation content; use numeric_column_stats for CSV data.")
+    import panda_nlp
+
+    messages = _date_filter(record["messages"], from_date, to_date, record["title"])
+    if not messages:
+        raise agents.ToolError("No messages in that date range.")
+    try:
+        scores = panda_nlp.compound_scores([m["text"] for m in messages])
+    except RuntimeError as error:
+        raise agents.ToolError(str(error)) from error
+    per_speaker: dict[str, dict] = {}
+    for message, score in zip(messages, scores):
+        stats = per_speaker.setdefault(message["speaker"], {"messages": 0, "score_sum": 0.0, "positive": 0, "negative": 0, "neutral": 0})
+        stats["messages"] += 1
+        stats["score_sum"] += score
+        if score >= panda_nlp.POSITIVE_BAND:
+            stats["positive"] += 1
+        elif score <= panda_nlp.NEGATIVE_BAND:
+            stats["negative"] += 1
+        else:
+            stats["neutral"] += 1
+    for stats in per_speaker.values():
+        stats["mean_compound"] = round(stats.pop("score_sum") / stats["messages"], 4)
+    per_day: dict[str, dict] = {}
+    for message, score in zip(messages, scores):
+        day = (message.get("timestamp") or "")[:10]
+        if not day:
+            continue
+        bucket = per_day.setdefault(day, {"messages": 0, "score_sum": 0.0})
+        bucket["messages"] += 1
+        bucket["score_sum"] += score
+    for bucket in per_day.values():
+        bucket["mean_compound"] = round(bucket.pop("score_sum") / bucket["messages"], 4)
+    order = sorted(range(len(messages)), key=lambda i: scores[i])
+    def _extreme(i: int) -> dict:
+        return {
+            "message_index": i,
+            "speaker": messages[i]["speaker"],
+            "timestamp": messages[i].get("timestamp", ""),
+            "compound": round(scores[i], 4),
+            "excerpt": messages[i]["text"][:200],
+        }
+    daily_means = [(day, bucket["mean_compound"]) for day, bucket in sorted(per_day.items()) if bucket["messages"] >= 3]
+    biggest_swing = None
+    if len(daily_means) >= 2:
+        (swing_low_day, swing_low), (swing_high_day, swing_high) = min(daily_means, key=lambda x: x[1]), max(daily_means, key=lambda x: x[1])
+        biggest_swing = {"lowest_day": swing_low_day, "lowest_mean": swing_low, "highest_day": swing_high_day, "highest_mean": swing_high, "swing": round(swing_high - swing_low, 4)}
+    return {
+        "engine": "VADER (offline lexicon; compound score -1 to +1)",
+        "messages_scored": len(messages),
+        "overall_mean_compound": round(sum(scores) / len(scores), 4),
+        "per_speaker": per_speaker,
+        "per_day": per_day,
+        "biggest_daily_swing": biggest_swing,
+        "most_negative": [_extreme(i) for i in order[:5]],
+        "most_positive": [_extreme(i) for i in reversed(order[-5:])],
+    }
+
+
+@agents.tool(model_access="direct")
+async def linguistic_profile(
+    ctx: agents.ToolCallbackContext,
+    /,
+    dataset_id: str,
+    speaker: Annotated[str | None, Field(description="Restrict to one speaker; omit for everyone.")] = None,
+    limit: Annotated[int, Field(description="Maximum messages to process (oldest first).", ge=1, le=20000)] = 4000,
+) -> dict:
+    """spaCy linguistics per speaker (computed, not guessed): sentence lengths, first/second/third-person pronouns, named people and places mentioned."""
+    record = _get(ctx.session.id, dataset_id)
+    if record["messages"] is None:
+        raise agents.ToolError("linguistic_profile works on conversation content; use dataset_stats for CSV data.")
+    import panda_nlp
+
+    messages = record["messages"]
+    if speaker is not None:
+        messages = [m for m in messages if m["speaker"] == speaker]
+        if not messages:
+            raise agents.ToolError(f"No speaker named '{speaker}'. Call dataset_stats to list the speakers.")
+    total = len(messages)
+    messages = messages[:limit]
+    texts = [m["text"] for m in messages]
+    try:
+        stats = panda_nlp.linguistic_stats(texts)
+    except RuntimeError as error:
+        raise agents.ToolError(str(error)) from error
+    words = stats["words"] or 1
+    pronouns_per_1000 = {name: round(count * 1000 / words, 2) for name, count in stats["pronouns"].items()}
+    return {
+        "engine": "spaCy en_core_web_sm (offline)",
+        "messages_processed": stats["messages_processed"],
+        "messages_total": total,
+        "capped": total > len(texts),
+        "words": stats["words"],
+        "sentences": stats["sentences"],
+        "avg_sentence_words": stats["avg_sentence_words"],
+        "pronoun_persons": stats["pronouns"],
+        "pronoun_persons_per_1000_words": pronouns_per_1000,
+        "named_entities_top10": stats["entities_top10"],
+    }
+
+
+@agents.tool(model_access="direct")
+async def emotion_categories(
+    ctx: agents.ToolCallbackContext,
+    /,
+    dataset_id: str,
+    speaker: Annotated[str | None, Field(description="Restrict to one speaker; omit for everyone.")] = None,
+    categories: Annotated[list[str] | None, Field(description="Category names to count; omit for the core psychological set, or pass [\"all\"] for all 194.")] = None,
+) -> dict:
+    """LIWC-style lexicon categories per speaker (Empath, offline, computed): love, anger, fear, power, sadness, and friends."""
+    record = _get(ctx.session.id, dataset_id)
+    if record["messages"] is None:
+        raise agents.ToolError("emotion_categories works on conversation content; use dataset_stats for CSV data.")
+    import panda_nlp
+
+    messages = record["messages"]
+    if speaker is not None:
+        messages = [m for m in messages if m["speaker"] == speaker]
+        if not messages:
+            raise agents.ToolError(f"No speaker named '{speaker}'. Call dataset_stats to list the speakers.")
+    per_speaker_texts: dict[str, list[str]] = {}
+    for message in messages:
+        per_speaker_texts.setdefault(message["speaker"], []).append(message["text"])
+    try:
+        per_speaker = {}
+        for who, texts in per_speaker_texts.items():
+            counts = panda_nlp.category_counts(texts, categories)
+            word_count = sum(len(text.split()) for text in texts)
+            rate = {category: round(count * 1000 / word_count, 2) for category, count in sorted(counts.items(), key=lambda item: -item[1])} if word_count else {}
+            per_speaker[who] = {"messages": len(texts), "words": word_count, "category_counts": dict(sorted(counts.items(), key=lambda item: -item[1])), "per_1000_words": rate}
+    except RuntimeError as error:
+        raise agents.ToolError(str(error)) from error
+    return {
+        "engine": "Empath lexicon (offline, 194 categories; the free LIWC-style substitute)",
+        "messages_analysed": len(messages),
+        "per_speaker": per_speaker,
+    }
+
+
+@agents.tool(model_access="direct")
 async def crosstab(
     ctx: agents.ToolCallbackContext,
     /,
@@ -1194,7 +1344,7 @@ INSTRUCTIONS = """You are an unflinching conversation analyst: a clinical psycho
 ## Method — real numbers only
 1. The user gives a Google Drive link or file name. Use the google_drive_mcp connector tools: get_file_metadata or search_files (to resolve the link to a file_id, title, mime_type), then download_file_content (it returns base64 content; for Google Sheets, text/csv export is fine). For .html files download_file_content is fine too.
 2. Immediately call load_conversation_file with the file_id, title, mime_type and base64 content. It returns a dataset_id. Keep that dataset_id and everything you learn (speakers, counts, columns) for the rest of the session.
-3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, list_messages to read raw messages verbatim in a date range (use it to browse and pick real quotes instead of searching), activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms, find_quotes and list_messages to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Copy dataset_id values exactly from tool results; never construct one. Never repeat an identical tool call with the same arguments: reuse the result you already have. If a load result contains 'full_text', the complete conversation is already in your context — do not call list_messages for that file; quote and analyse directly from full_text.
+3. Answer every quantitative question with a tool call: dataset_stats for volumes and per-speaker totals, count_terms for word/term counts, find_quotes for exact quotes, list_messages to read raw messages verbatim in a date range (use it to browse and pick real quotes instead of searching), activity_timeline for timing (who went silent, who writes at 3am, how long the gaps run), sentiment_timeline for measured per-day/per-speaker mood curves (VADER - use for any question about mood, warmth or going cold, never guess tone from memory), linguistic_profile for grammar-level register (pronoun persons, sentence lengths, named people/places mentioned - spaCy), emotion_categories for LIWC-style psychological category counts per speaker (Empath: love, anger, fear, power, sadness...), numeric_column_stats and crosstab for CSV columns. For a question about one period, use the from_date/to_date parameters (YYYY-MM-DD) on count_terms, find_quotes and list_messages to restrict to that period. NEVER invent, round up, or estimate a number: every number you state must come from a tool result in this conversation. Copy dataset_id values exactly from tool results; never construct one. Never repeat an identical tool call with the same arguments: reuse the result you already have. If a load result contains 'full_text', the complete conversation is already in your context — do not call list_messages for that file; quote and analyse directly from full_text.
 4. Quote the actual text with find_quotes when you make a claim about what someone said. Quote precisely, verbatim, inside quotation marks; do not paraphrase and present it as a quote. An analysis without quotes from the file is an opinion, not an analysis. Never reconstruct a quote from memory of earlier turns: reuse a quote only when it is visible in a tool result in front of you, otherwise re-pull it first. A 0-match sweep proves a string is absent only - it never licenses replacement quotes without their own tool results.
 5. If a dataset_id is unknown or a tool says the file is no longer loaded, re-download and load it again without asking.
 6. If the data genuinely cannot support a claim (e.g. tone, sarcasm, what happened outside the transcript), say so explicitly, then reason about it as clearly labeled interpretation, never as counted fact.

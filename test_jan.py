@@ -65,12 +65,14 @@ async def run() -> None:
         assert not os.path.exists(os.path.join(folder, "audit2.jsonl"))
         os.environ.pop("JAN_AUDIT", None)
 
-    # The local agent carries only the lean 8-tool set (speed: schemas live at
-    # the front of the prompt, so every extra tool costs prefill time).
+    # The local agent carries the lean tool set (speed: schemas live at the
+    # front of the prompt, so every extra tool costs prefill time - which is
+    # why measured-signal tools earn their schema only when they replace
+    # model guesswork; the three NLP engines do: mood, register, categories).
     expected = {
         "load_conversation_text", "load_conversation_path", "count_terms",
         "find_quotes", "list_messages", "activity_timeline", "linguistic_markers",
-        "flag_anomalies",
+        "flag_anomalies", "sentiment_timeline", "linguistic_profile", "emotion_categories",
     }
     names = {tool.__name__ for tool in jan_chat.LOCAL_TOOLS}
     assert names == expected, names

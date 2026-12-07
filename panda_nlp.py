@@ -325,3 +325,65 @@ def stylometry_profiles(per_speaker_texts: dict[str, list[str]], fingerprint_siz
     for profile in profiles.values():
         profile.pop("_freq", None)
     return {"profiles": profiles, "burrows_delta": delta, "fingerprint_size": len(fingerprint)}
+
+
+# ---------------------------------------------------------------------------
+# Readability (textstat): Flesch Reading Ease, Flesch-Kincaid grade, and
+# polysyllable load. Deterministic and offline.
+#
+# Honest caveat, baked into every result: these formulas were normed on
+# written prose, not chat fragments. Their real value here is *relative* —
+# comparing two speakers' register, or one speaker's register across months —
+# never absolute school-grade readings of a three-word message.
+# ---------------------------------------------------------------------------
+
+TEXTSTAT_INSTALL_HINT = "textstat is missing: run `uv sync` in the program folder (it installs with the program)."
+
+_TEXTSTAT = None
+
+
+def readability_available() -> bool:
+    try:
+        import textstat  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def readability_scores(texts: list[str]) -> dict:
+    """Flesch Reading Ease / Flesch-Kincaid grade over an aggregated chat run."""
+    global _TEXTSTAT
+    if _TEXTSTAT is None:
+        try:
+            import textstat as module
+        except ImportError as error:
+            raise RuntimeError(TEXTSTAT_INSTALL_HINT) from error
+        _TEXTSTAT = module
+    joined = "\n".join(texts)
+    words = len(_WORD_RE.findall(joined.lower()))
+    if words == 0:
+        return {
+            "words": 0,
+            "flesch_reading_ease": None,
+            "flesch_kincaid_grade": None,
+            "polysyllables_per_1000_words": None,
+        }
+
+    def metric(callable_):
+        try:
+            return round(callable_(joined), 1)
+        except (ZeroDivisionError, ValueError):
+            return None
+
+    polysyllables = 0
+    try:
+        polysyllables = _TEXTSTAT.polysyllabcount(joined)
+    except (ZeroDivisionError, ValueError):
+        pass
+    return {
+        "words": words,
+        "flesch_reading_ease": metric(_TEXTSTAT.flesch_reading_ease),
+        "flesch_kincaid_grade": metric(_TEXTSTAT.flesch_kincaid_grade),
+        "polysyllables_per_1000_words": round(polysyllables * 1000 / words, 2),
+        "caveat": "normed on prose, not chat — compare speakers/times, not school grades",
+    }

@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import os
+import sys
 from datetime import datetime, timedelta
 
 import main
@@ -594,6 +595,75 @@ async def run() -> None:
         raise AssertionError("expected ToolError for invalid regex")
     except Exception as error:
         assert "Invalid regular expression" in str(error), error
+
+    # ---- readability (textstat) ----
+    scores = await main.readability(dataset_id=style_load["dataset_id"])
+    assert scores["messages_analysed"] == 8 and set(scores["per_speaker"]) == {"Marchall", "Winslow"}, scores
+    for who, block in scores["per_speaker"].items():
+        assert block["words"] > 0 and isinstance(block["flesch_reading_ease"], float), (who, block)
+        assert isinstance(block["flesch_kincaid_grade"], float) and block["polysyllables_per_1000_words"] >= 0, (who, block)
+        assert "prose" in block["caveat"], block
+    # Determinism: same corpus, same scores.
+    again_scores = await main.readability(dataset_id=style_load["dataset_id"])
+    assert again_scores["per_speaker"] == scores["per_speaker"], again_scores
+    # Missing package -> ToolError carrying the install hint, never a traceback.
+    saved_textstat = sys.modules.get("textstat")
+    saved_engine = panda_nlp._TEXTSTAT
+    try:
+        sys.modules["textstat"] = None  # "import of textstat halted" -> ImportError
+        panda_nlp._TEXTSTAT = None
+        try:
+            await main.readability(dataset_id=style_load["dataset_id"])
+            raise AssertionError("expected ToolError for missing textstat")
+        except Exception as error:
+            assert "uv sync" in str(error), error
+    finally:
+        if saved_textstat is None:
+            sys.modules.pop("textstat", None)
+        else:
+            sys.modules["textstat"] = saved_textstat
+        panda_nlp._TEXTSTAT = saved_engine
+
+    # ---- statement_markers (forensics: CBCA / Reality Monitoring) ----
+    # FORENSIC_TXT: Rook narrates an embedded, quoted, self-correcting,
+    # checkable account; Vale answers in vague absolutes with pardoning and
+    # claimed amnesia. The assertions pin STRUCTURE differences only — the
+    # tool maps markers, it never decides who is telling the truth.
+    FORENSIC_TXT = """[2026-05-01 20:00] Rook: It happened last Tuesday around 9 pm at the old car park, I already told you this.
+[2026-05-01 20:01] Vale: whatever. you always say that.
+[2026-05-01 20:02] Rook: He was like "just wait here," and then he walked to the blue door and I heard him shouting inside.
+[2026-05-01 20:03] Vale: I DONT REMEMBER ANY OF THAT. it wasn't my fault anyway, he didn't mean it.
+[2026-05-01 20:04] Rook: I don't remember the exact time, maybe it was closer to ten... I felt sick, I should have left. Wait, no - it was the blue car, not the grey one.
+[2026-05-01 20:05] Vale: stop exaggerating. there is no proof.
+"""
+    forensic_load = await main.load_conversation_file(
+        file_id="f13", title="forensic-chat.txt", content_b64=base64.b64encode(FORENSIC_TXT.encode()).decode(), mime_type="text/plain"
+    )
+    markers = await main.statement_markers(dataset_id=forensic_load["dataset_id"])
+    assert markers["messages_analysed"] == 6 and markers["total_words"] > 0, markers
+    rook, vale = markers["per_speaker_per_1000_words"]["Rook"], markers["per_speaker_per_1000_words"]["Vale"]
+    assert rook["contextual_embeddings"] > vale["contextual_embeddings"], (rook, vale)
+    assert rook["reproduction_of_speech"] > vale["reproduction_of_speech"], (rook, vale)
+    assert rook["verifiable_details"] > vale["verifiable_details"], (rook, vale)
+    assert rook["perceptual_details"] > vale["perceptual_details"], (rook, vale)
+    assert vale["pardoning_language"] > rook["pardoning_language"] == 0, (rook, vale)
+    assert markers["markers"]["pardoning_language"]["hits"] == 1, markers["markers"]["pardoning_language"]
+    pardon_example = markers["markers"]["pardoning_language"]["examples"][0]
+    assert pardon_example["speaker"] == "Vale" and pardon_example["message_index"] == 3, pardon_example
+    assert markers["markers"]["memory_doubt"]["hits"] == 3, markers["markers"]["memory_doubt"]
+    assert markers["markers"]["spontaneous_corrections"]["hits"] >= 2, markers["markers"]["spontaneous_corrections"]
+    assert "PANDA does not guess intent" in markers["reading_frame"], markers["reading_frame"]
+    assert "70%" in markers["reading_frame"] and "SCAN" in markers["reading_frame"]
+    # Determinism + speaker filter + unknown-speaker error.
+    again_markers = await main.statement_markers(dataset_id=forensic_load["dataset_id"])
+    assert again_markers["markers"] == markers["markers"], again_markers
+    vale_only = await main.statement_markers(dataset_id=forensic_load["dataset_id"], speaker="Vale")
+    assert vale_only["messages_analysed"] == 3, vale_only
+    try:
+        await main.statement_markers(dataset_id=forensic_load["dataset_id"], speaker="Nobody")
+        raise AssertionError("expected ToolError for unknown speaker")
+    except Exception as error:
+        assert "No speaker named" in str(error), error
 
     print("All tool tests passed.")
 

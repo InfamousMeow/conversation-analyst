@@ -50,20 +50,74 @@ async def run() -> None:
     provider = config.build_provider()
     assert provider is not None
 
-    # Audit trail: tool calls/results land in audit_log.jsonl (local, gitignored)
-    # and JAN_AUDIT=0 switches the recorder off entirely.
+    # Audit trail: hash-chained, tamper-evident, metadata-only. Every record
+    # carries seq + prev_hash + its own SHA-256, so editing or deleting any
+    # past line is detectable by /verifyaudit (verify_audit_log). Tool results
+    # are represented only by hash + byte length — never their content.
     import json as _json
 
-    with tempfile.TemporaryDirectory() as folder:
-        jan_chat.AUDIT_PATH = os.path.join(folder, "audit.jsonl")
-        jan_chat._audit("tool_call", turn_id="t1", tool="count_terms", arguments="{}")
-        with open(jan_chat.AUDIT_PATH, encoding="utf-8") as handle:
-            rec = _json.loads(handle.read().strip().splitlines()[-1])
-        assert rec["type"] == "tool_call" and rec["tool"] == "count_terms" and "arguments" not in rec and "turn_id" not in rec, rec
-        os.environ["JAN_AUDIT"] = "0"
-        jan_chat._audit("tool_call", turn_id="t2", tool="x", arguments="{}")
-        assert not os.path.exists(os.path.join(folder, "audit2.jsonl"))
-        os.environ.pop("JAN_AUDIT", None)
+    _default_audit_path = jan_chat.AUDIT_PATH
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            jan_chat.AUDIT_PATH = os.path.join(folder, "audit.jsonl")
+            jan_chat._audit("tool_call", turn_id="t1", tool="count_terms", arguments="{}")
+            jan_chat._audit(
+                "tool_result", turn_id="t1", tool="count_terms", is_error=False,
+                result_hash=jan_chat.hashlib.sha256(b"x").hexdigest(), result_bytes=7,
+            )
+            with open(jan_chat.AUDIT_PATH, encoding="utf-8") as handle:
+                lines = handle.read().strip().splitlines()
+            first, rec = (_json.loads(line) for line in lines)
+            assert rec["type"] == "tool_result" and rec["tool"] == "count_terms"
+            assert "arguments" not in rec and "turn_id" not in rec, rec
+            assert len(rec["result_hash"]) == 64 and rec["result_bytes"] == 7, rec
+            assert rec["prev_hash"] == first["hash"] and rec["seq"] == first["seq"] + 1
+            verdict = jan_chat.verify_audit_log(jan_chat.AUDIT_PATH)
+            assert verdict["ok"] and verdict["records"] == 2 and verdict["legacy"] == 0, verdict
+
+            # Editing a past record's content must break its own hash.
+            original = list(lines)
+            with open(jan_chat.AUDIT_PATH, "w", encoding="utf-8") as handle:
+                handle.write(lines[0].replace('"tool_call"', '"tool_result"') + "\n" + lines[1] + "\n")
+            verdict = jan_chat.verify_audit_log(jan_chat.AUDIT_PATH)
+            assert not verdict["ok"] and verdict["broken_at"] == 0 and "hash" in verdict["problem"], verdict
+
+            # Deleting a middle record must break the chain (prev_hash mismatch).
+            # First restore the untampered records, then append a third.
+            jan_chat._audit("session_new")
+            with open(jan_chat.AUDIT_PATH, encoding="utf-8") as handle:
+                lines = handle.read().strip().splitlines()
+            with open(jan_chat.AUDIT_PATH, "w", encoding="utf-8") as handle:
+                handle.write(original[0] + "\n" + original[1] + "\n" + lines[-1] + "\n")
+            verdict = jan_chat.verify_audit_log(jan_chat.AUDIT_PATH)
+            assert verdict["ok"] and verdict["records"] == 3, verdict
+            with open(jan_chat.AUDIT_PATH, "w", encoding="utf-8") as handle:
+                handle.write(original[0] + "\n" + lines[-1] + "\n")
+            verdict = jan_chat.verify_audit_log(jan_chat.AUDIT_PATH)
+            assert not verdict["ok"] and "chain gap" in verdict["problem"], verdict
+
+        # Legacy pre-chain records are counted, never discarded, and don't break verification.
+        with tempfile.TemporaryDirectory() as folder:
+            jan_chat.AUDIT_PATH = os.path.join(folder, "legacy.jsonl")
+            legacy = {"ts": "2026-12-05T10:00:00", "type": "tool_call", "tool": "count_terms"}
+            with open(jan_chat.AUDIT_PATH, "a", encoding="utf-8") as handle:
+                handle.write(_json.dumps(legacy) + "\n")
+            jan_chat._audit("session_new")
+            verdict = jan_chat.verify_audit_log(jan_chat.AUDIT_PATH)
+            # records counts every line (legacy included); legacy counts pre-chain ones.
+            assert verdict["ok"] and verdict["records"] == 2 and verdict["legacy"] == 1, verdict
+
+        # JAN_AUDIT=0 (or PANDA_AUDIT=0) switches the recorder off entirely.
+        with tempfile.TemporaryDirectory() as folder:
+            jan_chat.AUDIT_PATH = os.path.join(folder, "audit.jsonl")
+            os.environ["JAN_AUDIT"] = "0"
+            jan_chat._audit("tool_call", tool="count_terms")
+            assert not os.path.exists(jan_chat.AUDIT_PATH)
+            os.environ.pop("JAN_AUDIT", None)
+            jan_chat._audit("tool_call", tool="count_terms")
+            assert os.path.exists(jan_chat.AUDIT_PATH)
+    finally:
+        jan_chat.AUDIT_PATH = _default_audit_path
 
     # The local agent carries the lean tool set (speed: schemas live at the
     # front of the prompt, so every extra tool costs prefill time - which is
@@ -73,7 +127,7 @@ async def run() -> None:
         "load_conversation_text", "load_conversation_path", "count_terms",
         "find_quotes", "list_messages", "activity_timeline", "linguistic_markers",
         "flag_anomalies", "sentiment_timeline", "linguistic_profile", "emotion_categories",
-        "stylometry", "regex_scan",
+        "stylometry", "regex_scan", "readability", "statement_markers",
     }
     names = {tool.__name__ for tool in jan_chat.LOCAL_TOOLS}
     assert names == expected, names

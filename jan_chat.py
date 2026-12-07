@@ -21,6 +21,7 @@ Optional environment variables (PANDA_*; the older JAN_* spellings still work):
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -338,6 +339,8 @@ LOCAL_TOOLS = (
     main.emotion_categories,
     main.stylometry,
     main.regex_scan,
+    main.readability,
+    main.statement_markers,
 )
 
 
@@ -374,24 +377,151 @@ _active_turn = {"id": None}
 AUDIT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audit_log.jsonl")
 
 
+# ---------------------------------------------------------------------------
+# Computational audit trail — execution-point logging with a tamper-evident
+# hash chain. Every record carries the previous record's hash, so deleting or
+# editing any past line breaks every hash after it — detectable by
+# /verifyaudit (or verify_audit_log()). Records stay metadata-only: prompts,
+# replies and file content are NEVER written to the log; a tool result is
+# represented only by its SHA-256 and byte length. Legacy pre-chain records
+# are preserved verbatim and counted by the verifier, not discarded.
+# ---------------------------------------------------------------------------
+
+_AUDIT_GENESIS = "0" * 64
+_audit_chain = {"prev": _AUDIT_GENESIS, "seq": 0, "ready": False}
+
+
+def _audit_load_chain() -> None:
+    """Continue the chain from the last hashed record already in the log."""
+    if _audit_chain["ready"]:
+        return
+    _audit_chain["ready"] = True
+    try:
+        with open(AUDIT_PATH, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                _audit_chain["seq"] += 1
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record.get("hash"), str) and isinstance(record.get("prev_hash"), str):
+                    _audit_chain["prev"] = record["hash"]
+    except OSError:
+        pass
+
+
+def _audit_record_hash(record: dict) -> str:
+    """SHA-256 over the canonical JSON of the record, hash field excluded."""
+    payload = json.dumps({k: v for k, v in record.items() if k != "hash"}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def verify_audit_log(path: str = AUDIT_PATH) -> dict:
+    """Recompute the whole chain: every hashed record must match its own hash
+    and carry the previous hashed record's hash. Returns a verdict dict; never
+    raises. Legacy pre-chain records are counted (legacy) but not chained."""
+    records = legacy = 0
+    prev: str | None = None
+    ok = True
+    broken_at: int | None = None
+    problem = ""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    ok = False
+                    broken_at = records
+                    problem = "unparseable line"
+                    break
+                if not (isinstance(record.get("hash"), str) and isinstance(record.get("prev_hash"), str)):
+                    legacy += 1
+                    records += 1
+                    continue
+                if prev is not None and record["prev_hash"] != prev:
+                    ok = False
+                    broken_at = records
+                    problem = "chain gap: prev_hash does not match the previous record"
+                    break
+                if _audit_record_hash(record) != record["hash"]:
+                    ok = False
+                    broken_at = records
+                    problem = "record content does not match its hash (edited or forged)"
+                    break
+                prev = record["hash"]
+                records += 1
+    except OSError as error:
+        return {"ok": False, "records": 0, "legacy": 0, "broken_at": None, "problem": f"cannot read log: {error}"}
+    return {"ok": ok, "records": records, "legacy": legacy, "broken_at": broken_at, "problem": problem}
+
+
 def _audit(entry_type: str, **fields) -> None:
     """Record only allowlisted operational metadata; never log prompts or content."""
     if env("AUDIT", "1") == "0":
         return
-    allowed_types = {"turn_started", "tool_call", "tool_result", "quote_check", "tone_check"}
+    allowed_types = {
+        "turn_started", "tool_call", "tool_result", "quote_check", "tone_check",
+        "turn_completed", "turn_failed", "turn_stopped",
+        "session_new", "session_saved", "session_loaded", "startup", "audit_verified",
+    }
     if entry_type not in allowed_types:
         return
+    _audit_load_chain()
     record = {"ts": datetime.now().isoformat(timespec="seconds"), "type": entry_type}
     if entry_type in {"tool_call", "tool_result"}:
         tool_names = {tool.__name__ for tool in LOCAL_TOOLS}
         record["tool"] = fields.get("tool") if fields.get("tool") in tool_names else "other"
         if entry_type == "tool_result":
             record["is_error"] = bool(fields.get("is_error"))
+            result_hash = fields.get("result_hash")
+            if isinstance(result_hash, str) and len(result_hash) == 64:
+                record["result_hash"] = result_hash
+            result_bytes = fields.get("result_bytes")
+            if type(result_bytes) is int and 0 <= result_bytes <= 10**9:
+                record["result_bytes"] = result_bytes
     if entry_type in {"quote_check", "tone_check"}:
         field = "missing" if entry_type == "quote_check" else "found"
         count = fields.get(field)
         if type(count) is int and 0 <= count <= 1000000:
             record[field] = count
+    if entry_type == "turn_completed":
+        elapsed = fields.get("elapsed_seconds")
+        if type(elapsed) is int and 0 <= elapsed <= 10**6:
+            record["elapsed_seconds"] = elapsed
+    if entry_type == "turn_failed":
+        code = fields.get("code")
+        if isinstance(code, str):
+            record["code"] = code[:40]
+        message = fields.get("message")
+        if isinstance(message, str):
+            record["message"] = " ".join(message.split())[:120]
+    if entry_type in {"session_saved", "session_loaded"}:
+        name = fields.get("name")
+        if isinstance(name, str) and name:
+            record["name"] = name[:60]
+        turns = fields.get("turns")
+        if type(turns) is int and 0 <= turns <= 10**6:
+            record["turns"] = turns
+    if entry_type == "startup":
+        model = fields.get("model")
+        if isinstance(model, str) and model:
+            record["model"] = model[:60]
+    if entry_type == "audit_verified":
+        if isinstance(fields.get("ok"), bool):
+            record["ok"] = fields["ok"]
+    # Tamper evidence: sequence number + previous hash + own hash.
+    _audit_chain["seq"] += 1
+    record["seq"] = _audit_chain["seq"]
+    record["prev_hash"] = _audit_chain["prev"]
+    record["hash"] = _audit_record_hash(record)
+    _audit_chain["prev"] = record["hash"]
     try:
         with open(AUDIT_PATH, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -406,12 +536,22 @@ def _track_turn(event) -> None:
     elif isinstance(event, agents.EntryAdded) and isinstance(event.entry, agents.ToolCallEntry):
         _audit("tool_call", tool=event.entry.name)
     elif isinstance(event, agents.EntryCompleted) and isinstance(event.entry, agents.ToolResultEntry):
-        _audit("tool_result", turn_id=event.turn_id, tool=event.entry.name, is_error=bool(event.entry.is_error))
         result = event.entry
         if result.structured_content:
             full = json.dumps(result.structured_content, ensure_ascii=False)
         else:
             full = " ".join(getattr(block, "text", "") for block in result.content)
+        # Metadata-only tamper evidence: the result itself is never logged,
+        # only its SHA-256 fingerprint and byte length — enough to prove later
+        # that the exact same bytes came back, never enough to leak content.
+        _audit(
+            "tool_result",
+            turn_id=event.turn_id,
+            tool=result.name,
+            is_error=bool(result.is_error),
+            result_hash=hashlib.sha256(full.encode("utf-8")).hexdigest(),
+            result_bytes=len(full.encode("utf-8")),
+        )
         remember_quote_source(full)
 
 
@@ -634,6 +774,7 @@ HELP_TEXT = """Commands:
   /save <name>       save this chat so you can come back to it
   /sessions          list saved chats
   /load <name>       restore a saved chat, memory included
+  /verifyaudit       check the audit log's hash chain for tampering
   /exit              quit
 
 Examples (edit the path to your file):
@@ -660,7 +801,7 @@ _TOOL_NAMES = (
     "dataset_stats", "count_terms", "find_quotes", "list_messages", "activity_timeline",
     "linguistic_markers", "numeric_column_stats", "crosstab", "save_note",
     "sentiment_timeline", "linguistic_profile", "emotion_categories",
-    "stylometry", "regex_scan",
+    "stylometry", "regex_scan", "readability", "statement_markers",
     "search_knowledge_base", "search_local_files",
 )
 _TOOL_JSON_RE = re.compile(
@@ -774,6 +915,13 @@ async def chat() -> None:
     transcript: list[dict] = []
     turn_times: list[float] = []
     print(_banner(agent.model))
+    _audit("startup", model=agent.model)
+    _verdict = verify_audit_log()
+    if _verdict["ok"]:
+        _legacy = f", {_verdict['legacy']} pre-chain" if _verdict["legacy"] else ""
+        print(_paint(f"[audit trail: {_verdict['records']} records chained{_legacy} — chain intact]", THEME["dim"]))
+    else:
+        print(_paint(f"[AUDIT TRAIL WARNING: {_verdict['problem']} at record {_verdict['broken_at']} — run /verifyaudit]", THEME["error"]))
     print(_paint("Type your message, or /help for commands and examples. :3", THEME["dim"]))
     while True:
         try:
@@ -793,6 +941,7 @@ async def chat() -> None:
             transcript = []
             turn_times.clear()
             reset_quote_corpus()
+            _audit("session_new")
             print(_paint("Fresh session started — memory cleared. Load any file again before quoting it.", THEME["ok"]))
             continue
         if message == "/themes":
@@ -832,7 +981,17 @@ async def chat() -> None:
                 print("Usage: /save <name>")
                 continue
             path = _save_transcript(parts[1].strip(), transcript)
+            _audit("session_saved", name=parts[1].strip(), turns=len(transcript))
             print(_paint(f"Saved {len(transcript)} turns to {path}", THEME["ok"]))
+            continue
+        if message == "/verifyaudit":
+            _verdict = verify_audit_log()
+            if _verdict["ok"]:
+                _legacy = f", {_verdict['legacy']} pre-chain" if _verdict["legacy"] else ""
+                print(_paint(f"Audit trail verified: {_verdict['records']} hashed records{_legacy} — chain intact, no tampering found.", THEME["ok"]))
+            else:
+                print(_paint(f"AUDIT TRAIL PROBLEM at record {_verdict['broken_at']}: {_verdict['problem']}", THEME["error"]))
+            _audit("audit_verified", ok=_verdict["ok"])
             continue
         if message.startswith("/load"):
             parts = message.split(maxsplit=1)
@@ -847,6 +1006,7 @@ async def chat() -> None:
             await session.cancel()
             session = await agent.start_session()
             reset_quote_corpus()
+            _audit("session_loaded", name=parts[1].strip(), turns=len(transcript))
             restored = []
             for entry in transcript[-40:]:
                 restored.append(f"{entry.get('role', '?')}: {str(entry.get('text', ''))[:4000]}")
@@ -876,6 +1036,7 @@ async def chat() -> None:
         transcript.append({"role": "user", "text": message})
         remember_quote_source(message)
         _turn_stats.update(calls=0, errors=0, last=None)
+        _turn_started = time.monotonic()
         state = await _run_turn(session, message, turn_times)
         if state is None:
             continue
@@ -911,6 +1072,10 @@ async def chat() -> None:
                 transcript.append({"role": "assistant", "text": f"[Turn failed: {error.code} {error.message}]"})
             case _:
                 print(f"[{type(state).__name__}]")
+        if isinstance(state, agents.Completed):
+            _audit("turn_completed", elapsed_seconds=int(time.monotonic() - _turn_started))
+        elif isinstance(state, agents.Failed):
+            _audit("turn_failed", code=state.error.code, message=state.error.message)
     await session.cancel()
 if __name__ == "__main__":
     asyncio.run(chat())

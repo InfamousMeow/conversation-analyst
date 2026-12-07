@@ -4,6 +4,42 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-07 — the tamper-evident audit trail, forensic statement markers, readability
+
+- **Computational audit trail (hash chain).** `audit_log.jsonl` is no longer an
+  editable list: every record now carries `seq`, `prev_hash`, and its own
+  SHA-256 over the canonical record, so editing or deleting any past line
+  breaks every hash after it. `/verifyaudit` (CLI and GUI, plus
+  `verify_audit_log()`) recomputes the whole chain and names the exact record
+  where tampering happened; the verdict prints at startup. Execution-point
+  coverage grew from 5 to 13 event types: turn start/completed/failed/stopped,
+  tool calls and results, quote/tone checks, session new/save/load, startup,
+  and audit verifications themselves. Still strictly metadata-only — a tool
+  result is recorded as its SHA-256 fingerprint and byte length, never its
+  content, so the log proves integrity without ever storing a word of the
+  conversations. Legacy pre-chain records are preserved verbatim and counted,
+  not discarded. `PANDA_AUDIT=0`/`JAN_AUDIT=0` switches it off. Tests pin the
+  three tamper modes: edited content, deleted middle record, legacy mixing.
+- **`statement_markers`** — forensic statement analysis, the transparent kind.
+  Counts CBCA (Criteria-Based Content Analysis) and Reality Monitoring
+  criteria with plain regex: contextual embeddings (time/place anchors),
+  reproduction of speech, attribution of others' intent, spontaneous
+  corrections, memory doubt, self-deprecation, pardoning language, subjective
+  experience, perceptual/spatial/temporal detail, affect, and verifiable
+  specifics — each with hits, rates per 1000 words, a per-speaker comparison
+  table, and the example passages behind every count. The honesty frame ships
+  inside the tool result itself: CBCA is decision support (~70% meta-analytic
+  accuracy, Amado et al. 2016; built for child-witness interviews), Reality
+  Monitoring maps memory detail, neither is a deception test, SCAN is excluded
+  entirely for lack of empirical support. PANDA maps structure; PANDA does not
+  guess intent.
+- **`readability`** — textstat (offline, deterministic) per speaker: Flesch
+  Reading Ease, Flesch-Kincaid grade, polysyllable load per 1000 words, with
+  the caveat built in: normed on prose, not chat — compare speakers or periods
+  against each other, never against school grades.
+- Toolset now 15; instructions item 3 and the skills guide updated, including
+  the `/verifyaudit` entry and the never-a-verdict framing rule.
+
 ## 2026-12-07 — stylometry and regex: writing-hand fingerprints and structural pattern scans
 
 - **`stylometry`** — per-speaker writing-hand fingerprint (computed, offline, pure

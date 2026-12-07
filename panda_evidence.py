@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import timedelta
 
 from panda_analysis import analyse, is_incomplete, speaker_known, timestamp
 from panda_threads import sentence_spans
@@ -234,6 +235,46 @@ def nlp_measurements(pairs, parse):
                 change, first, second = max((abs(means[b] - means[a]), a, b) for a, b in zip(months, months[1:]))
                 stats.append(f"Largest month-over-month mood swing (computed): {first} {means[first]:+.3f} to "
                              f"{second} {means[second]:+.3f} (change {means[second] - means[first]:+.3f}).")
+            # Per-speaker time series: combined monthly means and whole-dataset
+            # per-speaker means cannot answer "per speaker per week/month", so
+            # the packet also carries the cross-tabulated curves, bounded to the
+            # most active speakers.
+            top_speakers = sorted(per_speaker, key=lambda name: -len(per_speaker[name]))[:4]
+            month_series: dict[str, dict[str, list[float]]] = {}
+            week_series: dict[str, dict[str, list[float]]] = {}
+            for (_, row), score in zip(usable, scores):
+                ts = stamp(row)
+                if ts is None:
+                    continue
+                month_series.setdefault(row["speaker"], {}).setdefault(ts.strftime("%Y-%m"), []).append(score)
+                monday = (ts - timedelta(days=ts.weekday())).strftime("%Y-%m-%d")
+                week_series.setdefault(row["speaker"], {}).setdefault(monday, []).append(score)
+            for name in top_speakers:
+                buckets = month_series.get(name) or {}
+                if len(buckets) >= 2:
+                    months = sorted(buckets)[-12:]
+                    means = {month: sum(values) / len(values) for month, values in buckets.items()}
+                    stats.append(f"VADER monthly mean compound per speaker (computed): {name}: "
+                                 + "; ".join(f"{month} {means[month]:+.3f} (n={len(buckets[month])})"
+                                             for month in months) + ".")
+                    change, first, second = max((abs(means[b] - means[a]), a, b)
+                                                for a, b in zip(months, months[1:]))
+                    stats.append(f"Largest month-over-month swing for {name} (computed): {first} "
+                                 f"{means[first]:+.3f} to {second} {means[second]:+.3f} "
+                                 f"(change {means[second] - means[first]:+.3f}).")
+            for name in top_speakers[:3]:
+                buckets = week_series.get(name) or {}
+                if len(buckets) >= 2:
+                    weeks = sorted(buckets)[-26:]
+                    means = {week: sum(values) / len(values) for week, values in buckets.items()}
+                    stats.append(f"VADER weekly mean compound per speaker (computed; week starting): {name}: "
+                                 + "; ".join(f"{week} {means[week]:+.3f} (n={len(buckets[week])})"
+                                             for week in weeks) + ".")
+                    change, first, second = max((abs(means[b] - means[a]), a, b)
+                                                for a, b in zip(weeks, weeks[1:]))
+                    stats.append(f"Largest week-over-week swing for {name} (computed): week of {first} "
+                                 f"{means[first]:+.3f} to week of {second} {means[second]:+.3f} "
+                                 f"(change {means[second] - means[first]:+.3f}).")
             order = sorted(range(len(usable)), key=lambda k: scores[k])
             for label, picks in (("most negative", order[:3]), ("most positive", list(reversed(order[-3:])))):
                 parts = []

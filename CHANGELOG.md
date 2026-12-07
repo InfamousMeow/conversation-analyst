@@ -26,6 +26,15 @@ conversation analyst, with the red panda as its mascot.
   so PANDA can now anchor measured mood claims on real computation instead of
   refusing, or worse, guessing. Missing or broken optional engines are skipped;
   the packet stays valid.
+- **Per-speaker mood curves, not just combined ones:** her live test showed the
+  packet carried combined monthly means and whole-dataset per-speaker means but
+  not the cross-tabulation, so "sentiment timeline per speaker per week"
+  correctly answered *insufficient*. The packet now also computes, for the most
+  active speakers: VADER monthly mean compound per speaker (last twelve months)
+  with each speaker's largest month-over-month swing, and VADER weekly mean
+  compound per speaker (last twenty-six weeks, labelled by the week's starting
+  date) with each speaker's largest week-over-week swing — all deterministic,
+  computed over every eligible message, citable as observable statistics.
 - **Built for the model you actually run:** the validator no longer rejects a
   whole analysis over prose quirks. Interpretation fields now have stray
   digits, quotes and brackets stripped and over-long text trimmed instead of

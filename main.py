@@ -20,6 +20,7 @@ from typing import Annotated
 from pydantic import Field
 
 from mistralai import agents
+from panda_analysis import inspect as inspect_dataset
 
 STORE: dict[tuple[str, str], dict] = {}
 
@@ -262,9 +263,14 @@ def _parse_instagram_html(raw: str) -> list[dict] | None:
                 continue
             speaker = _ig_unmojibake(str(entry.get("sender_name", ""))).strip() or "unknown"
             ts_ms = entry.get("timestamp_ms")
-            timestamp = ""
+            timestamp = timestamp_iso = ""
             if isinstance(ts_ms, (int, float)) and not isinstance(ts_ms, bool):
-                timestamp = datetime.fromtimestamp(ts_ms / 1000).strftime("%Y-%m-%d %H:%M")
+                try:
+                    instant = datetime.fromtimestamp(ts_ms / 1000).astimezone()
+                    timestamp = instant.strftime("%Y-%m-%d %H:%M")
+                    timestamp_iso = instant.isoformat()
+                except (ValueError, OverflowError, OSError):
+                    pass
             if entry.get("is_unsent"):
                 text = "[message unsent]"
             elif entry.get("is_geoblocked_for_viewer"):
@@ -280,7 +286,10 @@ def _parse_instagram_html(raw: str) -> list[dict] | None:
                 text = "[media attachment]"
             else:
                 text = "[non-text message]"
-            parsed.append({"speaker": speaker, "text": _ig_unmojibake(text), "timestamp": timestamp})
+            message = {"speaker": speaker, "text": _ig_unmojibake(text), "timestamp": timestamp}
+            if timestamp_iso:
+                message["timestamp_iso"] = timestamp_iso
+            parsed.append(message)
         if best is None or len(parsed) > len(best):
             best = parsed
     return best
@@ -395,7 +404,13 @@ def _load_csv(text: str, delimiter: str = ",") -> dict:
             for row in rows
             if (row.get(message_column) or "").strip()
         ]
-    return {"rows": rows, "columns": columns, "numeric_columns": numeric_columns, "messages": messages}
+    parse_checks = {
+        "ragged rows": sum(None in row or any(value is None for value in row.values()) for row in rows),
+        "rows without message text": (sum(not (row.get(message_column) or "").strip() for row in rows)
+                                      if message_column else len(rows)),
+    }
+    return {"rows": rows, "columns": columns, "numeric_columns": numeric_columns,
+            "messages": messages, "parse_checks": parse_checks}
 
 
 def _numeric_summary(values: list[float]) -> dict:
@@ -469,7 +484,7 @@ _COMMON_TERMS = [
 ]
 
 
-def _digest(messages: list[dict]) -> dict:
+def _digest(messages: list[dict], *, comparable_dates=None) -> dict:
     """Deterministic statistics computed at load time, so the model never needs a round trip for them."""
     per_speaker: dict[str, dict] = {}
     for message in messages:
@@ -484,9 +499,10 @@ def _digest(messages: list[dict]) -> dict:
         stats["avg_words_per_message"] = round(stats["words"] / stats["messages"], 2)
     longest = max(messages, key=lambda m: len(m["text"]), default=None)
 
-    stamps = sorted(
-        (t, m["speaker"]) for m in messages if (t := _parse_ts(m.get("timestamp")))
-    )
+    stamps = ([(stamp, speaker) for stamp, _, speaker in comparable_dates]
+              if comparable_dates is not None else sorted(
+                  (t, m["speaker"]) for m in messages if (t := _parse_ts(m.get("timestamp")))
+              ))
     gaps = sorted(
         (((t1 - t0).total_seconds(), t0, sp0, t1)
          for (t0, sp0), (t1, sp1) in zip(stamps, stamps[1:])),
@@ -618,6 +634,13 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
         else:
             fmt, parsed = "txt", {"messages": _parse_conversation(text), "rows": None, "columns": None, "numeric_columns": []}
 
+    parse_checks = parsed.get("parse_checks", {})
+    if fmt in {"txt", "pdf", "html"}:
+        source_lines = (_html_to_text(text) if fmt == "html" else text).splitlines()
+        lines = [line.strip() for line in source_lines if line.strip() and not ARTIFACT_PATTERN.match(line.strip())]
+        parse_checks = {"lines without a recognised message boundary": sum(
+            not (_match_message_line(line) or _split_timestamp(line)[0]) for line in lines
+        )}
     dataset_id = _dataset_id(text.encode("utf-8"))
     record = {
         "file_id": file_id,
@@ -629,13 +652,18 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
         "columns": parsed.get("columns"),
         "numeric_columns": parsed.get("numeric_columns", []),
         "raw_text": text if fmt != "csv" else None,
+        "parse_checks": parse_checks,
     }
-    STORE[(ctx.session.id, dataset_id)] = record
+    return _register_conversation(ctx.session.id, dataset_id, record)
 
-    result: dict = {"dataset_id": dataset_id, "title": title, "format": fmt}
+
+def _register_conversation(session_id, dataset_id, record):
+    title, fmt = record["title"], record["format"]
+    quality, comparable_dates = inspect_dataset(record, _parse_ts)
+    result: dict = {"dataset_id": dataset_id, "title": title, "format": fmt, "quality": quality}
     if record["messages"] is not None:
         speakers = sorted({m["speaker"] for m in record["messages"]})
-        times = [t for m in record["messages"] if (t := _parse_ts(m.get("timestamp")))]
+        times = [t for t, _, _ in comparable_dates]
         result.update(
             message_count=len(record["messages"]),
             speakers=speakers,
@@ -656,7 +684,7 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
         if 0 < words <= limit:
             result["full_text"] = _render_transcript(record["messages"])
             result["full_text_words"] = words
-        result["digest"] = _digest(record["messages"])
+        result["digest"] = _digest(record["messages"], comparable_dates=comparable_dates)
     if fmt in ("csv", "tsv"):
         result.update(
             row_count=len(record["rows"] or []),
@@ -665,6 +693,7 @@ async def _ingest(ctx: agents.ToolCallbackContext, file_id: str, title: str, mim
             preview=(record["rows"] or [])[:3],
             parsed_as_conversation=record["messages"] is not None,
         )
+    STORE[(session_id, dataset_id)] = record
     return result
 
 
@@ -909,10 +938,14 @@ async def flag_anomalies(
     if record["messages"] is None:
         raise agents.ToolError("flag_anomalies works on conversation content, not CSV columns.")
     messages = _date_filter(record["messages"], from_date, to_date, record["title"])
+    return _scan_anomalies(messages)
+
+
+def _scan_anomalies(messages, *, dated=None):
     times = sorted(
         (t, i, m["speaker"], m["text"])
         for i, m in enumerate(messages)
-        if (t := _parse_ts(m.get("timestamp")))
+        if (t := _parse_ts(m.get("timestamp")) if dated is None else dated[i])
     )
     if len(times) < 10:
         return {

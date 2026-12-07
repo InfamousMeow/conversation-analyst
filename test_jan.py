@@ -59,7 +59,7 @@ async def run() -> None:
         jan_chat._audit("tool_call", turn_id="t1", tool="count_terms", arguments="{}")
         with open(jan_chat.AUDIT_PATH, encoding="utf-8") as handle:
             rec = _json.loads(handle.read().strip().splitlines()[-1])
-        assert rec["type"] == "tool_call" and rec["tool"] == "count_terms" and rec["turn_id"] == "t1", rec
+        assert rec["type"] == "tool_call" and rec["tool"] == "count_terms" and "arguments" not in rec and "turn_id" not in rec, rec
         os.environ["JAN_AUDIT"] = "0"
         jan_chat._audit("tool_call", turn_id="t2", tool="x", arguments="{}")
         assert not os.path.exists(os.path.join(folder, "audit2.jsonl"))

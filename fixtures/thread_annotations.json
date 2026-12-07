@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "interleaved",
+      "rows": [
+        {"speaker":"Ari","timestamp":"2026-09-01T10:00:00","text":"Is the picnic Saturday?","sentences":["Is the picnic Saturday?"],"parents":["M1.S1"]},
+        {"speaker":"Ari","timestamp":"2026-09-01T10:01:00","text":"New topic: I booked the vet.","sentences":["New topic: I booked the vet."],"parents":["M2.S1"]},
+        {"speaker":"Bea","timestamp":"2026-09-01T10:02:00","text":"Yes, the picnic is Saturday.","sentences":["Yes, the picnic is Saturday."],"parents":["M1.S1"]},
+        {"speaker":"Bea","timestamp":"2026-09-01T10:03:00","text":"The vet said to bring paperwork.","sentences":["The vet said to bring paperwork."],"parents":["M2.S1"]}
+      ]
+    },
+    {
+      "id": "late-return",
+      "rows": [
+        {"speaker":"Ari","timestamp":"2026-03-12T12:00:00","text":"Which hospital has the records?","sentences":["Which hospital has the records?"],"parents":["M1.S1"]},
+        {"speaker":"Bea","timestamp":"2026-03-12T12:02:00","text":"New topic: try the new bakery.","sentences":["New topic: try the new bakery."],"parents":["M2.S1"]},
+        {"speaker":"Ari","timestamp":"2026-03-12T12:05:00","text":"I tried the bakery yesterday.","sentences":["I tried the bakery yesterday."],"parents":["M2.S1"]},
+        {"speaker":"Bea","timestamp":"2026-06-11T09:00:00","text":"The hospital has the records.","sentences":["The hospital has the records."],"parents":["M1.S1"]}
+      ]
+    },
+    {
+      "id": "segments",
+      "rows": [
+        {"speaker":"Sam","timestamp":"","text":"  Dr. Li said 3.5 is normal.\n\n  “Are you sure?” 🙂","sentences":["Dr. Li said 3.5 is normal.","“Are you sure?”","🙂"],"parents":["M1.S1","M1.S1","M1.S2"]},
+        {"speaker":"Sol","timestamp":"","text":"Yes, Dr. Li confirmed.","sentences":["Yes, Dr. Li confirmed."],"parents":["M1.S2"]},
+        {"speaker":"Sol","timestamp":"","text":"[message unsent]","sentences":[],"parents":[]}
+      ]
+    },
+    {
+      "id": "implicit-link",
+      "rows": [
+        {"speaker":"Ari","timestamp":"2026-03-12T12:00:00","text":"I'm locked out.","sentences":["I'm locked out."],"parents":["M1.S1"]},
+        {"speaker":"Bea","timestamp":"2026-03-12T12:02:00","text":"New topic: dinner is ready.","sentences":["New topic: dinner is ready."],"parents":["M2.S1"]},
+        {"speaker":"Ari","timestamp":"2026-03-12T12:03:00","text":"Check under the mat.","sentences":["Check under the mat."],"parents":["M1.S1"]}
+      ]
+    }
+  ]
+}

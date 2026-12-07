@@ -6,6 +6,15 @@ import os
 from datetime import datetime, timedelta
 
 import main
+import panda_nlp
+
+# NLP_TXT: fully fictional, strong unambiguous sentiment/category signal so
+# the lexicon engines have something deterministic to find.
+NLP_TXT = """[2026-03-01 10:00] Rowan: I love this so much, best day ever!! :)
+[2026-03-01 10:05] Sage: I am furious with you. I hate being ignored, it makes me sad and afraid.
+[2026-03-01 10:10] Rowan: Dont be angry. I was thinking about you all day.
+[2026-03-02 09:00] Sage: Fine. Im still hurt but I forgive you.
+"""
 
 TXT = """[2026-01-05 09:12] Ana: You never listen to me anymore.
 [2026-01-05 09:20] Ben: I literally answered you this morning. Whatever.
@@ -462,6 +471,86 @@ async def run() -> None:
     )
     assert tsv2_load["format"] == "tsv" and tsv2_load["message_count"] == 7, tsv2_load
     assert tsv2_load["speakers"] == ["Rowan", "Sage"], tsv2_load
+
+    # ---- NLP engines (VADER sentiment, spaCy linguistics, Empath categories) ----
+    # All three are optional dependencies: missing engine -> precise ToolError
+    # with the install hint, never a crash of the agent.
+    nlp_load = await main.load_conversation_file(
+        file_id="f11", title="nlp-chat.txt", content_b64=base64.b64encode(NLP_TXT.encode()).decode(), mime_type="text/plain"
+    )
+    assert nlp_load["message_count"] == 4, nlp_load
+
+    if panda_nlp.sentiment_available():
+        mood = await main.sentiment_timeline(dataset_id=nlp_load["dataset_id"])
+        assert mood["messages_scored"] == 4, mood
+        assert mood["per_speaker"]["Sage"]["mean_compound"] < 0, mood["per_speaker"]
+        assert mood["per_speaker"]["Rowan"]["mean_compound"] > 0, mood["per_speaker"]
+        assert mood["most_negative"][0]["speaker"] == "Sage", mood["most_negative"]
+        assert mood["most_negative"][0]["message_index"] >= 0 and mood["most_negative"][0]["excerpt"], mood["most_negative"][0]
+        assert "2026-03-01" in mood["per_day"] and "2026-03-02" in mood["per_day"], mood["per_day"]
+        filtered = await main.sentiment_timeline(dataset_id=nlp_load["dataset_id"], from_date="2026-03-02")
+        assert filtered["messages_scored"] == 1, filtered
+        # Sentiment is computed, not model-guessed: same input, same score.
+        again = await main.sentiment_timeline(dataset_id=nlp_load["dataset_id"])
+        assert again["overall_mean_compound"] == mood["overall_mean_compound"]
+    else:
+        try:
+            await main.sentiment_timeline(dataset_id=nlp_load["dataset_id"])
+            raise AssertionError("expected ToolError when VADER is missing")
+        except Exception as error:
+            assert "uv sync" in str(error), error
+
+    if panda_nlp.empath_available():
+        cats = await main.emotion_categories(dataset_id=nlp_load["dataset_id"])
+        sage = cats["per_speaker"]["Sage"]
+        assert sage["messages"] == 2 and sage["words"] > 0, sage
+        # "furious", "hate", "sad", "afraid" must land in emotional categories.
+        hits = set(sage["category_counts"])
+        assert hits & {"anger", "rage", "hate", "sadness", "fear", "negative_emotion", "suffering"}, hits
+        assert sage["per_1000_words"]["love"] if "love" in sage["per_1000_words"] else True, sage
+        chosen = await main.emotion_categories(dataset_id=nlp_load["dataset_id"], speaker="Rowan", categories=["love", "joy"])
+        rowan = chosen["per_speaker"]["Rowan"]
+        assert set(rowan["category_counts"]) <= {"love", "joy"}, rowan
+        assert rowan["category_counts"].get("love", 0) >= 1, rowan
+    else:
+        try:
+            await main.emotion_categories(dataset_id=nlp_load["dataset_id"])
+            raise AssertionError("expected ToolError when Empath is missing")
+        except Exception as error:
+            assert "uv sync" in str(error), error
+
+    if panda_nlp.spacy_available():
+        profile = await main.linguistic_profile(dataset_id=nlp_load["dataset_id"])
+        assert profile["messages_processed"] == 4 and not profile["capped"], profile
+        assert profile["pronoun_persons"]["first_person"] >= 3, profile["pronoun_persons"]
+        assert profile["sentences"] >= 4 and profile["avg_sentence_words"] > 0, profile
+        solo = await main.linguistic_profile(dataset_id=nlp_load["dataset_id"], speaker="Sage")
+        assert solo["messages_processed"] == 2, solo
+        capped = await main.linguistic_profile(dataset_id=nlp_load["dataset_id"], limit=2)
+        assert capped["capped"] and capped["messages_processed"] == 2, capped
+    else:
+        # No model downloaded yet: the tool must fail with the exact fix,
+        # not a traceback.
+        try:
+            await main.linguistic_profile(dataset_id=nlp_load["dataset_id"])
+            raise AssertionError("expected ToolError when the spaCy model is missing")
+        except Exception as error:
+            assert "spacy download" in str(error), error
+
+    # Missing-engine conversion, proven directly: a broken engine raises
+    # RuntimeError inside panda_nlp; the tool must turn it into ToolError
+    # carrying the hint.
+    original = panda_nlp.spacy_model
+    def _broken():
+        raise RuntimeError(panda_nlp.SPACY_MODEL_HINT)
+    panda_nlp.spacy_model = _broken
+    try:
+        await main.linguistic_profile(dataset_id=nlp_load["dataset_id"])
+        raise AssertionError("expected ToolError from broken engine")
+    except Exception as error:
+        assert "spacy download" in str(error), error
+    finally:
+        panda_nlp.spacy_model = original
 
     print("All tool tests passed.")
 

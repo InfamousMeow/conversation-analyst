@@ -4,6 +4,28 @@ Every upgrade to the agent gets an entry here, newest first. PANDA stands for
 **P**rompt **ANd** **A**nswer (p-and-a) — the local edition of the
 conversation analyst, with the red panda as its mascot.
 
+## 2026-12-07 — measured-signal NLP: VADER mood curves, spaCy register, Empath categories (the free LIWC-style set)
+
+- **Three new deterministic tools, all fully offline, all computed — never model-guessed:**
+  - `sentiment_timeline` — VADER (built for social-media text) scores every message
+    from -1 to +1: per-speaker mood averages, per-day curves, the biggest daily
+    swing, and the five most positive/negative messages with traceable indexes.
+  - `linguistic_profile` — spaCy grammar-level register per speaker: sentence
+    lengths, first/second/third-person pronoun counts (per 1000 words), and the
+    named people/places each speaker pulls into their story (top 10, with counts).
+  - `emotion_categories` — Empath's 194-category lexicon per speaker, reported per
+    1000 words: love, anger, fear, sadness, power, family… The free, offline,
+    license-clean LIWC substitute (LIWC itself is commercial software and cannot
+    be bundled).
+- **Setup:** VADER, spaCy and Empath install themselves via `uv sync` on the next
+  launch. One one-time extra step unlocks the grammar engine:
+  `uv run python -m spacy download en_core_web_sm` (~12MB). Missing engines fail
+  with that exact instruction instead of crashing a turn.
+- New module `panda_nlp.py` (lazy, cached, deterministic engines); tools wired into
+  the local toolset and the instructions so PANDA reaches for them on mood/tone/
+  register questions instead of guessing. Tests cover scores, categories, graceful
+  missing-engine errors, and the determinism guarantee (same input, same number).
+
 ## 2026-12-05 — Instagram exports read properly: message_N.html support
 
 - **The gap:** Instagram's "Download your information" message files

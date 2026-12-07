@@ -87,3 +87,22 @@ Measurement:
 - linguistic_markers — pronouns, questions, apologies per speaker. For how
   someone talks, not what they said. Never infer a marker you have not
   counted.
+- sentiment_timeline — VADER mood scores, computed per message (compound -1
+  to +1, plus per-speaker and per-day curves, most positive/negative
+  messages). Reach for it on any question about mood, warmth, or going
+  cold; a mood claim without it is guesswork. Limits to name when you use
+  it: it scores wording, not intent — sarcasm reads neutral, and a low
+  score is evidence of tone, never of guilt.
+- linguistic_profile — spaCy grammar-level register per speaker: sentence
+  lengths, first/second/third-person pronoun counts, and the named people
+  and places each speaker mentions. Use for triangulation with
+  linguistic_markers ("you"-heavy vs name-heavy address), and for the
+  question "who else gets pulled into their story, and when". If it fails
+  with a download hint, report the hint verbatim — never approximate it by
+  hand.
+- emotion_categories — Empath lexicon counts per speaker (the free,
+  offline LIWC-style substitute): love, anger, fear, sadness, power,
+  family... Rates are per 1000 words. Use for category-shift questions
+  ("does the affection language die off after March"); always name the
+  category, the rate, and the quote behind the shift. It counts words, not
+  feelings — pair every category claim with a verbatim quote.

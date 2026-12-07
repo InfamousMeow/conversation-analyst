@@ -690,6 +690,15 @@ async def run() -> None:
     assert len(vader) == 2 and any("Ana" in stats[i] for i in vader), stats
     assert any("monthly mean compound" in t for t in stats.values()), stats
     assert any("mood swing" in t for t in stats.values()), stats
+    # Per-speaker cross-tabulated curves: "per speaker per week/month" must be
+    # answerable from the packet, not refused (the combined monthly mean and
+    # whole-dataset per-speaker means cannot express that breakdown).
+    monthly = [t for t in stats.values() if "monthly mean compound per speaker" in t]
+    assert len(monthly) == 2 and any(t.startswith("VADER monthly mean compound per speaker (computed): Ana: 2021-01") for t in monthly), monthly
+    assert any("Largest month-over-month swing for Ana" in t for t in stats.values()), stats
+    weekly = [t for t in stats.values() if "weekly mean compound per speaker" in t]
+    assert len(weekly) == 2 and all("week starting" in t for t in weekly), weekly
+    assert any("Largest week-over-week swing for" in t for t in stats.values()), stats
     extremes = [t for t in stats.values() if "most negative messages" in t]
     assert extremes and "source row 3" in extremes[0] and "compound -" in extremes[0], extremes
     assert any("Readability (textstat" in t for t in stats.values()), stats

@@ -26,6 +26,17 @@ conversation analyst, with the red panda as its mascot.
   so PANDA can now anchor measured mood claims on real computation instead of
   refusing, or worse, guessing. Missing or broken optional engines are skipped;
   the packet stays valid.
+- **One packet per context, not three:** her live test caught the real cause of
+  the "draft format was invalid… then stops thinking" pattern: every repair
+  attempt reused one hidden draft session, so the packet prompt was stacked
+  into the same history once per attempt — three copies by the third draft.
+  On multi-megabyte exports that overran the context window, the harness
+  compacted, clipped the packet out of the model's view
+  (`compaction_inputs_reduced`), and the turn died mid-draft. Each draft and
+  review call now gets a fresh session — every prompt already carries the full
+  packet, so input size stays flat no matter how many repair rounds run. And a
+  turn that compaction kills anyway now falls back to tool-mode analysis
+  instead of dead-ending.
 - **Per-speaker mood curves, not just combined ones:** her live test showed the
   packet carried combined monthly means and whole-dataset per-speaker means but
   not the cross-tabulation, so "sentiment timeline per speaker per week"

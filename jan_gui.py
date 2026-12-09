@@ -40,6 +40,7 @@ from tkinter import filedialog, font, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 import jan_chat
+import main as main_module
 import panda_research
 import panda_evidence as evidence
 import panda_batch
@@ -55,6 +56,10 @@ GUI_INSTRUCTIONS = """
 ## Research and documents in PANDA
 - You cannot browse on your own. If the user asks to look up a concept in regular chat, suggest the Research button and a short, general concept to enter. Only claim to use sources when the app has supplied research results. For a concept explanation, you need no conversation file.
 - When asked to make a document, write the complete text as your reply, with a title and clear sections as appropriate. Use the available evidence and cite any sources used. The user can save it with Save reply; do not claim that a file was created.
+"""
+
+DATA_INSTRUCTIONS = """
+- This is the desktop app's analysis chat. The user's conversation files are already loaded locally, and your tools operate on that loaded dataset. Prefer running the matching tool over guessing from memory, cite source rows or quote exact passages, and keep the honesty frames that come attached to tool results.
 """
 
 _DESKTOP_TOOL_MARKUP = re.compile(r"<\s*/?\s*(?:tool_calls?|function|parameter)\b", re.I)
@@ -447,6 +452,8 @@ class AnalystApp(Workspace):
         self.state = "connecting"
         self.agent = None
         self.session = None
+        self.data_agent = None
+        self._tools_session = None
         self._research_session = None
         self._normal_turn_loaded = False
         self.pick_result: str | None = None
@@ -1820,7 +1827,12 @@ class AnalystApp(Workspace):
         try:
             credentials.configure_openrouter(local.APP_DIR / "openrouter_key.txt")
             self.agent = await jan_chat.build_agent(extra_instructions=GUI_INSTRUCTIONS, allow_tools=False)
+            # The analysis chat: a tools-enabled session for questions about a
+            # loaded dataset. The no-tools session above handles plain chat
+            # (no files loaded), restored chats and documents.
+            self.data_agent = await jan_chat.build_agent(extra_instructions=DATA_INSTRUCTIONS, allow_tools=True)
             self.session = await self.agent.start_session()
+            self._tools_session = await self.data_agent.start_session()
         except Exception as error:
             self.q.put(("state", "error"))
             self.q.put(("chat", "error", f"Could not start ({error}). If it mentions a server, start Ollama (or Jan's Local API Server) and restart this window; if it mentions a key, check openrouter_key.txt."))
@@ -1837,6 +1849,12 @@ class AnalystApp(Workspace):
                 await warm.cancel()
             except Exception:
                 pass  # best-effort: the prefill happened, which was the point
+            try:  # the tools session carries the larger prompt (schemas) — prefill it now too
+                warm = await self.data_agent.start_session()
+                await asyncio.wait_for(warm.run("Warm-up: reply with the single word 'ready' and nothing else."), timeout=600)
+                await warm.cancel()
+            except Exception:
+                pass
         self.q.put(("ready", self.agent.model))
         self.q.put(("state", "idle"))
         greeting = (
@@ -1979,9 +1997,17 @@ class AnalystApp(Workspace):
             finally:
                 self.q.put(("state", "idle"))
             return
-        # Chat is chat: normal tool-mode analysis with the loaded record.
-        # The verified evidence pipeline runs only from the Analysis panel's
-        # "Analyze conversation" button, on explicit request.
+        # Chat is chat: with a loaded record, the question runs on the
+        # tools-enabled session so PANDA can actually investigate with its
+        # tools. The verified evidence pipeline runs only from the Analysis
+        # panel's "Analyze conversation" button, on explicit request.
+        if record is not None and self._tools_session is not None:
+            # Tool state is keyed by session id; mirror the loaded dataset so
+            # the tools session sees exactly what the desk loaded.
+            shared = main_module.STORE.get((self.session.id, self.dataset["dataset_id"]))
+            if shared is not None:
+                main_module.STORE[(self._tools_session.id, self.dataset["dataset_id"])] = shared
+            session = self._tools_session
         self._normal_turn_loaded = False
         if record_user:
             self.q.put(("chat", "user", message))
@@ -2070,7 +2096,7 @@ class AnalystApp(Workspace):
     def _close(self) -> None:
         async def close_sessions():
             items = [item["session"] for item in self._tabs.values()]
-            items.extend((self._research_session, self._evidence_session, self.session))
+            items.extend((self._research_session, self._evidence_session, self.session, self._tools_session))
             sessions = {id(session): session for session in items if session is not None}
             await asyncio.gather(*(session.cancel() for session in sessions.values()), return_exceptions=True)
 

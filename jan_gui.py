@@ -1328,9 +1328,17 @@ class AnalystApp(Workspace):
 
     # ---- live streaming --------------------------------------------------
 
+    _DEBUG_EVENTS = frozenset({
+        "DELTA", "FINAL", "SEALED",          # streaming
+        "TURN_DONE", "TURN_ERROR", "TURN_TIMEOUT", "RATE_LIMIT_WAIT", "STOP",  # turn lifecycle
+        "EVIDENCE_REJECTED", "EVIDENCE_FALLBACK",  # verified pipeline
+    })
+
     def _debug_stream(self, event: str, length: int = 0) -> None:
-        """Write fixed event names and lengths, never stream content or IDs."""
-        if event not in {"DELTA", "FINAL", "SEALED"}:
+        """Write fixed event names and lengths, never stream content or IDs.
+        Every failure path logs too, so the debug log actually explains a
+        dead turn instead of only recording successful streaming."""
+        if event not in self._DEBUG_EVENTS:
             return
         if type(length) is not int or length < 0:
             return
@@ -1921,6 +1929,7 @@ class AnalystApp(Workspace):
                     state = await run_task
                 return state
             except asyncio.TimeoutError:
+                self._debug_stream("TURN_TIMEOUT")
                 self.q.put(("state", "idle"))
                 self.q.put(("chat", "error", f"[Turn cancelled after {int(timeout)}s — the model stopped responding mid-turn. Try again; if it keeps happening, restart this window.]"))
                 if await jan_chat.interrupt_active_turn(session):
@@ -1932,11 +1941,13 @@ class AnalystApp(Workspace):
                     self.q.put(("chat", "error", self.DAILY_LIMIT_HELP))
                     return None
                 if self._is_rate_limit(str(error)) and attempt + 1 < max_retries:
+                    self._debug_stream("RATE_LIMIT_WAIT")
                     self.q.put(("state", "thinking"))
                     self.q.put(("chat", "system", f"⏗ Rate-limited by the provider — waiting {int(wait_s)}s, then retrying (attempt {attempt + 2}/{max_retries}). Already-loaded files are safe."))
                     await asyncio.sleep(wait_s)
                     await jan_chat.interrupt_active_turn(session)
                     continue
+                self._debug_stream("TURN_ERROR")
                 self.q.put(("state", "idle"))
                 self.q.put(("chat", "error", f"[Turn failed: {error}]"))
                 return None
@@ -1958,23 +1969,19 @@ class AnalystApp(Workspace):
                             "and select the original files together, then repeat your request."))
                 self.q.put(("state", "idle"))
                 return
-        if record is not None:
-            if panda_batch.ANOMALY_REQUEST.search(message):
-                self.q.put(("chat", "user", message))
-                try:
-                    report = await asyncio.to_thread(panda_batch.anomaly_report, message, record)
-                    if not self._stop_requested:
-                        self.q.put(("chat", "assistant", report))
-                finally:
-                    self.q.put(("state", "idle"))
-                return
-            if await self._evidence_turn(message):
-                return
-            # The verified pipeline rejected every draft. Fall through to the
-            # normal tool loop so the question still gets an evidenced answer.
-            record_user = False  # the question was already echoed by _evidence_turn
-            self._begin_turn()  # _evidence_turn's cleanup set the state idle
-            jan_chat.remember_quote_source(message)
+        if record is not None and panda_batch.ANOMALY_REQUEST.search(message):
+            # Instant local report; no model involved.
+            self.q.put(("chat", "user", message))
+            try:
+                report = await asyncio.to_thread(panda_batch.anomaly_report, message, record)
+                if not self._stop_requested:
+                    self.q.put(("chat", "assistant", report))
+            finally:
+                self.q.put(("state", "idle"))
+            return
+        # Chat is chat: normal tool-mode analysis with the loaded record.
+        # The verified evidence pipeline runs only from the Analysis panel's
+        # "Analyze conversation" button, on explicit request.
         self._normal_turn_loaded = False
         if record_user:
             self.q.put(("chat", "user", message))
@@ -1986,6 +1993,7 @@ class AnalystApp(Workspace):
             # The user pressed Stop: honour it — no auto-continue, the analyst
             # stands by with everything found so far still in memory.
             self._stop_requested = False
+            self._debug_stream("STOP")
             self.q.put(("state", "idle"))
             self.q.put(("chat", "system", "⏹ Stopped. The analyst is standing by — send a new message to redirect it (or 'continue' to pick up where it left off)."))
             return
@@ -2021,6 +2029,7 @@ class AnalystApp(Workspace):
 
         match state:
             case jan_chat.agents.Completed(text=text):
+                self._debug_stream("TURN_DONE", len(text or ""))
                 if _desktop_tool_text(text):
                     self.q.put(("chat", "system", "The model printed a file command that did not run. "
                                 "Use Choose files in Chat to load your conversation locally."))
@@ -2040,6 +2049,7 @@ class AnalystApp(Workspace):
             case jan_chat.agents.Blocked():
                 self.q.put(("chat", "system", f"[Waiting on: {state.callbacks}]"))
             case jan_chat.agents.Failed(error=error):
+                self._debug_stream("TURN_ERROR")
                 if self._is_daily_limit(f"{error.code} {error.message}"):
                     self.q.put(("chat", "error", self.DAILY_LIMIT_HELP))
                 else:

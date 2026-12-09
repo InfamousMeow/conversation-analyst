@@ -26,6 +26,13 @@ conversation analyst, with the red panda as its mascot.
   so PANDA can now anchor measured mood claims on real computation instead of
   refusing, or worse, guessing. Missing or broken optional engines are skipped;
   the packet stays valid.
+- **The debug log finally explains dead turns:** "View debug log" used to
+  record only successful streaming lengths, so opening it to find out why a
+  turn died showed nothing. It now logs the full turn lifecycle — fixed event
+  names and lengths only, never content or IDs: `TURN_DONE` (reply length),
+  `TURN_ERROR`, `TURN_TIMEOUT`, `RATE_LIMIT_WAIT`, `STOP`,
+  `EVIDENCE_REJECTED`, `EVIDENCE_FALLBACK`. One file per launch, capped at
+  1 MB, gitignored.
 - **One packet per context, not three:** her live test caught the real cause of
   the "draft format was invalid… then stops thinking" pattern: every repair
   attempt reused one hidden draft session, so the packet prompt was stacked

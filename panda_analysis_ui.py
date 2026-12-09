@@ -488,13 +488,17 @@ class EvidenceWorkspace:
             jan_chat._track_turn(event)
 
     async def _evidence_turn(self, question, mode="analysis", **options):
-        """Return False only when the pipeline rejected every draft, so the
-        caller can fall back to normal tool-mode analysis."""
+        """The verified evidence pipeline, run on explicit request from the
+        Analysis panel. Chat never routes here. If the pipeline cannot publish
+        (every draft rejected, or the turn killed by context compaction), the
+        question falls back to a normal tool-mode chat turn so it is still
+        answered."""
         record = self._active_record()
         if record is None:
             self.q.put(("chat", "system", "Load the original dataset before generating evidence-linked findings."))
             self.q.put(("state", "idle"))
             return True
+        fallback_reason = None
         self._evidence_busy = True
         self.q.put(("chat", "user", question if mode != "review" else "Critical Review: " + question))
         origin = (self.session.id, id(record))
@@ -546,6 +550,7 @@ class EvidenceWorkspace:
             if result["findings"]:
                 self.q.put(("panda", "happy"))
             return True
+
         except workflow.WorkflowStopped:
             if not self._stop_requested:
                 self.q.put(("chat", "system", "The source changed. No findings were published."))
@@ -553,22 +558,16 @@ class EvidenceWorkspace:
         except workflow.ModelUnavailable as error:
             # A turn killed by context compaction lands here; tool mode can
             # still answer the question, so fall back instead of dead-ending.
-            jan_chat._audit("evidence_rejected", message=str(error))
-            self.q.put(("chat", "system",
-                        f"The verified analysis could not finish ({error}). "
-                        "Falling back to tool-mode analysis — findings will appear in chat, "
-                        "not the Analysis panel."))
-            return False
+            fallback_reason = str(error)
+            self._debug_stream("EVIDENCE_REJECTED")
+            jan_chat._audit("evidence_rejected", message=fallback_reason)
         except panda_batch.ScopeError as error:
             self.q.put(("chat", "system", str(error)))
             return True
         except evidence.Rejected as error:
-            jan_chat._audit("evidence_rejected", message=str(error))
-            self.q.put(("chat", "system",
-                        f"The verified analysis could not accept a draft ({error}). "
-                        "Falling back to tool-mode analysis — findings will appear in chat, "
-                        "not the Analysis panel."))
-            return False
+            fallback_reason = str(error)
+            self._debug_stream("EVIDENCE_REJECTED")
+            jan_chat._audit("evidence_rejected", message=fallback_reason)
         except Exception as error:
             self.q.put(("chat", "error", f"Evidence pass could not complete: {error}"))
             return True
@@ -584,6 +583,14 @@ class EvidenceWorkspace:
                     pass
             self._evidence_busy = False
             self.q.put(("state", "idle"))
+            if fallback_reason:
+                self._debug_stream("EVIDENCE_FALLBACK")
+                self.q.put(("chat", "system",
+                            f"The verified analysis could not finish ({fallback_reason}). "
+                            "Answering in normal chat instead — PANDA will investigate with its tools; "
+                            "findings appear in chat, not the Analysis panel."))
+                self._begin_turn()
+                asyncio.create_task(self._turn(question, record_user=False))
 
     def _show_evidence_reference(self, result, reference):
         item = result["sources"].get(reference)

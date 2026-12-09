@@ -143,6 +143,57 @@ def run() -> None:
     while not app.q.empty():
         app.q.get_nowait()
 
+    # Save-and-restore app state this block touches.
+    saved_dataset, saved_records, saved_session = app.dataset, app._analysis_records, app.session
+
+    # Chat is chat: with a loaded record, a normal chat message goes to the
+    # tool loop and NEVER into the verified evidence pipeline. The pipeline
+    # runs only from the Analysis panel's Analyze button, on explicit request.
+    import panda_analysis_ui
+    import panda_evidence
+    record = {"title": "chat.txt", "messages": [], "parse_checks": {}}
+    app.dataset = {"dataset_id": "d1"}
+    app._analysis_records = {}
+    app.session = types.SimpleNamespace(id="session-1")
+    with (
+        patch.object(app, "_active_record", return_value=record),
+        patch.object(app, "_evidence_turn", new_callable=AsyncMock) as evidence_turn,
+        patch.object(app, "_attempt", new_callable=AsyncMock, return_value=None) as attempt,
+    ):
+        asyncio.run(app._turn("how did the tone shift after March?"))
+    evidence_turn.assert_not_awaited()
+    attempt.assert_awaited_once()
+    while not app.q.empty():
+        app.q.get_nowait()
+
+    # The verified pipeline is still available from the panel, and when it
+    # cannot publish (every draft rejected, or compaction killed the turn) the
+    # question falls back to a normal chat turn instead of dead-ending.
+    with TemporaryDirectory() as folder:
+        with (
+            patch.object(jan_gui.jan_chat, "AUDIT_PATH", str(Path(folder) / "audit.jsonl")),
+            patch.object(app, "_active_record", return_value=record),
+            patch.object(app, "_turn", new_callable=AsyncMock) as turn,
+            patch.object(panda_analysis_ui.workflow, "run_analysis",
+                         side_effect=panda_evidence.Rejected("no valid findings")) as run_analysis,
+        ):
+            asyncio.run(app._evidence_turn("What happened in March?"))
+        run_analysis.assert_awaited_once()
+        turn.assert_awaited_once_with("What happened in March?", record_user=False)
+        assert app._evidence_busy is False
+        system_notes = [event[2] for event in app.q.queue if event[0] == "chat" and event[1] == "system"]
+        assert any("Answering in normal chat instead" in note for note in system_notes), system_notes
+        # The debug log records failures too, so "View debug log" explains a
+        # dead pass instead of showing only successful streaming lengths.
+        debug_lines = Path(app._stream_debug_path).read_text(encoding="utf-8").splitlines()
+        assert "EVIDENCE_REJECTED len=0" in debug_lines and "EVIDENCE_FALLBACK len=0" in debug_lines, debug_lines
+        app._debug_stream("NOT_A_REAL_EVENT")
+        assert not any(line.startswith("NOT_A_REAL_EVENT") for line in
+                       Path(app._stream_debug_path).read_text(encoding="utf-8").splitlines())
+    app.dataset, app._analysis_records, app.session = saved_dataset, saved_records, saved_session
+    while not app.q.empty():
+        app.q.get_nowait()
+
     app._apply_theme()
     for pose in ("thinking", "idle", "error", "connecting"):
         app._set_panda_pose(pose)

@@ -22,7 +22,9 @@ rem ============================================================
 set PANDA_BASE_URL=https://openrouter.ai/api/v1
 set PANDA_API_KEY=
 set PANDA_MODEL=openrouter/free
-set PANDA_CONTEXT_WINDOW=32768
+rem DaisyRose 27B supports 262144 tokens. 131072 gives compaction-free
+rem headroom without ballooning every turn; raise it if you like.
+set PANDA_CONTEXT_WINDOW=131072
 set PANDA_TURN_SECONDS=300
 rem Reasoning models (e.g. radixark/daisyrose-27b) think by default at maximum
 rem effort, which is slow and bills extra. "low" keeps them usable. Delete or

@@ -166,12 +166,10 @@ def run() -> None:
     while not app.q.empty():
         app.q.get_nowait()
 
-    # With a loaded record AND a tools session, the turn runs on the
-    # tools-enabled session and the desk-loaded dataset is mirrored into tool
-    # state under that session's id (tool state is keyed by session id).
+    # With a loaded record, the turn still runs on the one (tools-enabled)
+    # chat session — tool state is keyed by that session's id, so the
+    # desk-loaded dataset is directly visible to the tools.
     import main
-    tools_session = types.SimpleNamespace(id="tools-session-1")
-    app._tools_session = tools_session
     main.STORE[(app.session.id, "d1")] = record  # what the desk-load registered
     try:
         with (
@@ -179,12 +177,9 @@ def run() -> None:
             patch.object(app, "_attempt", new_callable=AsyncMock, return_value=None) as attempt,
         ):
             asyncio.run(app._turn("stats for the loaded conversation?"))
-        assert attempt.await_args.args[1] is tools_session, attempt.await_args
-        assert main.STORE[(tools_session.id, "d1")] is record
+        assert attempt.await_args.args[1] is app.session, attempt.await_args
     finally:
         main.STORE.pop((app.session.id, "d1"), None)
-        main.STORE.pop((tools_session.id, "d1"), None)
-        app._tools_session = None
     while not app.q.empty():
         app.q.get_nowait()
 
